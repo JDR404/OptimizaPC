@@ -20,6 +20,30 @@ trap {
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { throw 'Este equipo tiene PowerShell restringido por una política de seguridad.' }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
+
+# Una sola ventana: si ya hay una, se le pide que salga al frente y esta termina.
+function Enter-InstanciaUnica {
+    try {
+        $nueva = $false
+        $script:Candado = New-Object Threading.Mutex($false, 'Local\OptimizaPC_abierto', [ref]$nueva)
+        if ($nueva) {
+            $script:Llamada = New-Object Threading.EventWaitHandle($false, 'AutoReset', 'Local\OptimizaPC_mostrar')
+            return $true
+        }
+        $script:Candado.Dispose()
+    } catch [UnauthorizedAccessException] {}  # la abierta es de administrador
+    $false
+}
+function Exit-InstanciaUnica {
+    if ($script:Llamada) { $script:Llamada.Dispose(); $script:Llamada = $null }
+    if ($script:Candado) { $script:Candado.Dispose(); $script:Candado = $null }
+}
+if (-not $Captura -and -not (Enter-InstanciaUnica)) {
+    try { [void][Threading.EventWaitHandle]::OpenExisting('Local\OptimizaPC_mostrar').Set() }
+    catch { [void][Windows.MessageBox]::Show('OptimizaPC ya está abierto. Búscalo en la barra de tareas.', 'OptimizaPC') }
+    exit 0
+}
+
 $modulo = Join-Path $PSScriptRoot 'modulos\Motor.psm1'
 Import-Module $modulo -Force -DisableNameChecking
 
@@ -330,6 +354,12 @@ function Step-Cola {
 $reloj = New-Object Windows.Threading.DispatcherTimer
 $reloj.Interval = [timespan]::FromMilliseconds(150)
 $reloj.Add_Tick({
+    if ($script:Llamada -and $script:Llamada.WaitOne(0)) {
+        # Alguien intento abrirla otra vez.
+        if ($ventana.WindowState -eq 'Minimized') { $ventana.WindowState = 'Normal' }
+        $ventana.Topmost = $true; $ventana.Topmost = $false
+        [void]$ventana.Activate()
+    }
     if ($script:Midiendo -and $script:Tarea) {
         $ui.BtnCancelar.Visibility = 'Visible'
         $ui.TxtEstado.Text = "Analizando el disco... $([OpcDisco]::Contados.ToString('N0')) archivos revisados"
@@ -417,7 +447,8 @@ $ui.BtnLimpiar.Add_Click({
     $m = @(Get-Marcados $ui.GridLimpieza)
     if (-not $m) { Show-Aviso 'No has marcado ninguna categoría.'; return }
     $lista = ($m | ForEach-Object { " - $($_.Categoria): $($_.Tamano)" }) -join "`n"
-    if (-not (Confirm-Accion "Se borrarán definitivamente:`n`n$lista`n`n¿Continuar?")) { return }
+    $nota = if ($m.Id -contains 'papelera') { "`n`nOJO: la papelera se vacía entera. Si quieres revisarla antes, usa la pestaña Papelera." } else { '' }
+    if (-not (Confirm-Accion "Se borrarán definitivamente:`n`n$lista$nota`n`n¿Continuar?")) { return }
     Start-Tarea 'Limpiando...' { param($ids) Clear-Limpieza $ids } @(, [string[]]$m.Id) {
         param($res)
         $r = $res[0]
@@ -504,7 +535,7 @@ function Remove-Marcados([bool]$Definitivo) {
         return
     }
     $texto = ''
-    foreach ($grupo in @(@{ T = 'DESINSTALAR'; L = $programas }, @{ T = $(if ($Definitivo) { 'BORRAR DEFINITIVAMENTE (no se puede deshacer)' } else { 'Enviar a la papelera' }); L = $archivos })) {
+    foreach ($grupo in @(@{ T = 'DESINSTALAR'; L = $programas }, @{ T = $(if ($Definitivo) { 'BORRAR DEFINITIVAMENTE (no pasa por la papelera ni se puede deshacer)' } else { 'Enviar a la papelera' }); L = $archivos })) {
         if (-not $grupo.L) { continue }
         $texto += "$($grupo.T): $($grupo.L.Count) elemento(s), $(Format-Tamano ($grupo.L | Measure-Object Bytes -Sum).Sum)`n"
         $texto += ($grupo.L | Select-Object -First 10 | ForEach-Object { " - $($_.Nombre)  ($($_.Tamano))`n   $($_.Ruta)" }) -join "`n"
@@ -546,7 +577,7 @@ function Update-Papelera([string]$Mensaje) {
         param($res)
         $ui.GridRec.ItemsSource = @($res)
         $total = Format-Tamano ($res | Measure-Object Bytes -Sum).Sum
-        $estado = if (@($res).Count) { "$(@($res).Count) elemento(s), $total. Doble clic para verlo." } else { 'La papelera está vacía.' }
+        $estado = if (@($res).Count) { "$(@($res).Count) elemento(s), $total. Doble clic para verlo." } else { 'La papelera está vacía. Lo borrado con Eliminar / desinstalar o desde Limpieza no pasa por aquí.' }
         $ui.TxtPapelera.Text = "$($script:MensajePapelera)  $estado".Trim()
     }
 }
@@ -684,9 +715,13 @@ $ui.BtnDesinstalar.Add_Click({
 # ---- Arranque -------------------------------------------------------------
 $ui.BtnAdmin.Add_Click({
     try {
+        Exit-InstanciaUnica  # la nueva ventana necesita el turno
         Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ErrorAction Stop -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$PSCommandPath`""
         $ventana.Close()
-    } catch { $ui.TxtEstado.Text = 'Se cancelo el permiso de administrador.' }
+    } catch {
+        [void](Enter-InstanciaUnica)
+        $ui.TxtEstado.Text = 'Se canceló el permiso de administrador.'
+    }
 })
 if (Test-Admin) { $ui.BtnAdmin.Visibility = 'Collapsed' }
 
@@ -723,5 +758,5 @@ $ventana.Add_ContentRendered({
         $foto.Start()
     }
 })
-$ventana.Add_Closed({ [OpcDisco]::Cancelar = $true; $reloj.Stop(); $espacio.Dispose() })
+$ventana.Add_Closed({ [OpcDisco]::Cancelar = $true; $reloj.Stop(); $espacio.Dispose(); Exit-InstanciaUnica })
 [void]$ventana.ShowDialog()

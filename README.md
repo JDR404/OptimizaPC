@@ -7,6 +7,7 @@ No necesita instalar nada: usa PowerShell y las ventanas de Windows.
 
 Doble clic en `Iniciar.bat`. Para las funciones marcadas como administrador, usa el boton
 "Reiniciar como administrador".
+Solo se abre una ventana: si ya esta abierto, volver a lanzarlo la trae al frente.
 
 ## Que hace
 
