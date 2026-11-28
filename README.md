@@ -1,0 +1,52 @@
+# OptimizaPC
+
+Herramienta para Windows 10/11 que mide el rendimiento, limpia, optimiza y desinstala.
+No necesita instalar nada: usa PowerShell y las ventanas de Windows.
+
+## Abrir
+
+Doble clic en `Iniciar.bat`. Para las funciones marcadas como administrador, usa el boton
+"Reiniciar como administrador".
+
+## Que hace
+
+| Pestana | Funcion |
+|---|---|
+| Rendimiento | Estado del equipo, salud de discos, recomendaciones, procesos pesados y prueba de CPU, memoria y disco con historial |
+| Limpieza | Temporales, cache de navegadores, volcados, informes de error, sombreadores, Windows Update y papelera |
+| Espacio en disco | Mide todo el disco, muestra sugerencias, carpetas por tamano y archivos de mas de 200 MB. Se elige que eliminar: los archivos van a la papelera o se borran, y los programas y juegos se desinstalan desde ahi mismo |
+| Papelera | Ver lo eliminado, restaurarlo, eliminar solo lo marcado o vaciarla |
+| Optimizar | Programas de inicio, plan de energia, cache DNS, optimizacion de discos, SFC y DISM |
+| Desinstalar | Programas clasicos y apps de la Tienda, con buscador |
+
+## Seguridad
+
+- Nada se borra sin analizar, marcar y confirmar.
+- La limpieza no sigue enlaces ni uniones, y deja los temporales de menos de 24 horas.
+- Lo que afecta a Windows no se muestra, y las carpetas principales del usuario no se borran enteras.
+  En OneDrive se puede eliminar, con aviso de que tambien puede borrarse de la nube.
+  Un juego sin desinstalador registrado se quita borrando su carpeta.
+- No toca contrasenas, cookies ni historial de los navegadores.
+- Desactivar un programa de inicio usa el mismo mecanismo que el Administrador de tareas.
+- Desinstalar ejecuta el desinstalador oficial.
+- No incluye "limpiadores de registro" ni "aceleradores de RAM": no mejoran el rendimiento.
+
+## Limites
+
+- No lee temperaturas de CPU ni GPU.
+- No lista las tareas de inicio de las apps de la Tienda ni las tareas programadas.
+- La prueba de rendimiento sirve para comparar este equipo consigo mismo, no contra otros.
+
+## Pruebas
+
+    powershell -ExecutionPolicy Bypass -File pruebas\Probar.ps1
+
+    powershell -ExecutionPolicy Bypass -File pruebas\Simular.ps1
+
+## Otros equipos
+
+- Para usarlo en otro PC: copiar la carpeta completa y abrir `Iniciar.bat`. Requiere Windows 10 u 11.
+- Si no abre, el motivo sale en pantalla y queda en `%LOCALAPPDATA%\OptimizaPC\errores.log`.
+- `pruebas\Simular.ps1` imita equipos distintos: WMI danado, usuario nuevo, Windows de 32 bits, otra unidad y carpeta de solo lectura.
+- `pruebas\ProbarEnSandbox.ps1` lo abre en un Windows limpio y desechable (necesita virtualizacion activada).
+- `.github\workflows\probar.yml` ejecuta las pruebas en Windows Server 2022 y 2025 si el proyecto se sube a GitHub.

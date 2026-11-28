@@ -1,0 +1,441 @@
+﻿# Espacio en disco: medir, explicar y borrar lo que elija el usuario. Lo carga Motor.psm1.
+
+$script:CodigoDisco = @'
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class OpcDisco {
+    const long Grande = 200L << 20;
+    static Dictionary<string,long> carpetas = new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
+    static Dictionary<string,long> grandes = new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
+    public static volatile int Contados;
+    public static volatile bool Cancelar;
+    public static string Raiz = "";
+    public static int SinAcceso;
+
+    public static bool Analizar(string raiz) {
+        lock (carpetas) { carpetas.Clear(); grandes.Clear(); }
+        Contados = 0; SinAcceso = 0; Cancelar = false; Raiz = "";
+        Sumar(new DirectoryInfo(raiz));
+        if (Cancelar) return false;
+        Raiz = raiz;
+        return true;
+    }
+
+    // Archivos que estan solo en la nube: no ocupan espacio local.
+    public static bool SoloNube(FileAttributes a) { return ((int)a & 0x400000) != 0 || ((int)a & 0x1000) != 0; }
+
+    // No se siguen enlaces ni uniones; OneDrive usa puntos de analisis en carpetas normales.
+    public static bool Seguir(DirectoryInfo d) {
+        return (d.Attributes & FileAttributes.ReparsePoint) == 0 || d.FullName.IndexOf("\\OneDrive", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    static long Sumar(DirectoryInfo d) {
+        if (Cancelar) return 0;
+        long total = 0;
+        FileSystemInfo[] hijos;
+        try { hijos = d.GetFileSystemInfos(); } catch { SinAcceso++; return 0; }
+        foreach (var h in hijos) {
+            try {
+                var sub = h as DirectoryInfo;
+                if (sub != null) { if (Seguir(sub)) total += Sumar(sub); }
+                else {
+                    Contados++;
+                    if (SoloNube(h.Attributes)) continue;
+                    long t = ((FileInfo)h).Length;
+                    total += t;
+                    if (t >= Grande) lock (carpetas) grandes[h.FullName] = t;
+                }
+            } catch { }
+        }
+        lock (carpetas) carpetas[d.FullName.TrimEnd('\\')] = total;
+        return total;
+    }
+
+    public static long Tamano(string ruta) {
+        long t;
+        lock (carpetas) return carpetas.TryGetValue(ruta.TrimEnd('\\'), out t) ? t : -1;
+    }
+
+    public static string[] Buscar(string nombre, long minimo) {
+        var salida = new List<string>();
+        string fin = "\\" + nombre;
+        lock (carpetas) foreach (var p in carpetas)
+            if (p.Value >= minimo && p.Key.EndsWith(fin, StringComparison.OrdinalIgnoreCase)) salida.Add(p.Key);
+        return salida.ToArray();
+    }
+
+    public static KeyValuePair<string,long>[] ArchivosGrandes() {
+        lock (carpetas) {
+            var l = new List<KeyValuePair<string,long>>(grandes);
+            l.Sort((a, b) => b.Value.CompareTo(a.Value));
+            return l.ToArray();
+        }
+    }
+
+    // Descuenta algo ya borrado sin tener que volver a medir todo el disco.
+    public static void Quitar(string ruta, long bytes) {
+        ruta = ruta.TrimEnd('\\');
+        string dentro = ruta + "\\";
+        lock (carpetas) {
+            foreach (var mapa in new[] { carpetas, grandes }) {
+                var fuera = new List<string>();
+                foreach (var k in mapa.Keys)
+                    if (k.Equals(ruta, StringComparison.OrdinalIgnoreCase) || k.StartsWith(dentro, StringComparison.OrdinalIgnoreCase)) fuera.Add(k);
+                foreach (var k in fuera) mapa.Remove(k);
+            }
+            for (var p = Path.GetDirectoryName(ruta); p != null; p = Path.GetDirectoryName(p)) {
+                string k = p.TrimEnd('\\');
+                if (carpetas.ContainsKey(k)) carpetas[k] = Math.Max(0, carpetas[k] - bytes);
+            }
+        }
+    }
+
+    // Vuelve a medir una sola carpeta (tras desinstalar) y corrige las de arriba.
+    public static void Remedir(string ruta) {
+        long antes = Tamano(ruta);
+        if (antes < 0) return;
+        Quitar(ruta, antes);
+        if (!Directory.Exists(ruta)) return;
+        Cancelar = false;
+        long ahora = Sumar(new DirectoryInfo(ruta));
+        lock (carpetas)
+            for (var p = Path.GetDirectoryName(ruta.TrimEnd('\\')); p != null; p = Path.GetDirectoryName(p)) {
+                string k = p.TrimEnd('\\');
+                if (carpetas.ContainsKey(k)) carpetas[k] += ahora;
+            }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Operacion {
+        public IntPtr ventana; public uint funcion; public IntPtr origen; public IntPtr destino;
+        public ushort opciones; public bool anulado; public IntPtr mapas; public string titulo;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref Operacion op);
+
+    // Papelera de Windows. Con WANTNUKEWARNING, si algo no cabe, Windows pregunta antes de borrarlo del todo.
+    // Devuelve 0 si fue bien, -1 si se cancelo, o el codigo de error de Windows.
+    public static int Reciclar(string ruta, IntPtr ventana) {
+        var op = new Operacion();
+        op.ventana = ventana;              // para que sus preguntas salgan delante
+        op.funcion = 3;                    // FO_DELETE
+        op.opciones = 0x40 | 0x4000;       // ALLOWUNDO | WANTNUKEWARNING
+        op.origen = Marshal.StringToHGlobalUni(ruta + "\0");
+        try { int codigo = SHFileOperation(ref op); return op.anulado ? -1 : codigo; }
+        finally { Marshal.FreeHGlobal(op.origen); }
+    }
+}
+'@
+
+function Initialize-Disco {
+    if (-not ('OpcDisco' -as [type])) { Add-Type -TypeDefinition $script:CodigoDisco -Language CSharp }
+}
+
+function Invoke-AnalisisDisco([string]$Ruta) {
+    Initialize-Disco
+    [OpcDisco]::Analizar($Ruta)
+}
+
+# ---------------------------------------------------------------- Protecciones
+
+# Devuelve por que no se puede borrar una ruta, o $null si se puede.
+function Get-MotivoProteccion([string]$Ruta) {
+    $r = [IO.Path]::GetFullPath($Ruta).TrimEnd('\')
+    $raiz = [IO.Path]::GetPathRoot("$r\").TrimEnd('\')
+    $dentro = { param($base) $base -and ($r -eq $base.TrimEnd('\') -or $r.StartsWith($base.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) }
+    $contiene = { param($otra) $otra -eq $r -or $otra.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase) }
+
+    if ($r -eq $raiz) { return 'Es un disco completo' }
+    if ((& $dentro $env:windir)) { return 'Es de Windows' }
+    foreach ($p in $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+        if (& $dentro $p) { return 'Programa o juego instalado: quítalo desde Desinstalar o su lanzador' }
+    }
+    if (& $dentro $env:ProgramData) { return 'Datos de programas instalados' }
+    foreach ($j in "$raiz\Riot Games", "$raiz\XboxGames") { if (& $dentro $j) { return 'Juego instalado: quítalo desde su lanzador' } }
+    foreach ($s in 'Recovery', 'System Volume Information', '$Recycle.Bin', 'Boot', 'EFI', '$WinREAgent') {
+        if (& $dentro "$raiz\$s") { return 'Es del sistema' }
+    }
+    if ([IO.Path]::GetDirectoryName($r).TrimEnd('\') -eq $raiz -and -not [IO.Directory]::Exists($r) -and
+        ($raiz -eq $env:SystemDrive -or (Split-Path $r -Leaf) -match '^(pagefile|swapfile|hiberfil)\.sys$')) { return 'Archivo del sistema en la raíz del disco' }
+
+    # Otros usuarios y carpetas principales: se puede borrar su contenido, no la carpeta entera.
+    $usuario = $env:USERPROFILE.TrimEnd('\')
+    $usuarios = [IO.Path]::GetDirectoryName($usuario)
+    if ((& $dentro $usuarios) -and -not (& $dentro $usuario) -and $r -ne $usuarios) { return 'Pertenece a otro usuario' }
+    $principales = @($usuarios, $usuario, "$usuario\AppData", $env:APPDATA, $env:LOCALAPPDATA, "$usuario\AppData\LocalLow",
+        "$usuario\Downloads", "$usuario\Videos", "$usuario\Pictures", "$usuario\Documents", "$usuario\Desktop", "$usuario\Music",
+        $env:OneDrive, "$env:OneDrive\Escritorio", "$env:OneDrive\Documentos", "$env:OneDrive\Imágenes",
+        [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), [Environment]::GetFolderPath('MyPictures'))
+    foreach ($p in $principales) { if ($p -and $p.TrimEnd('\') -eq $r) { return 'Carpeta principal: entra y elige lo de dentro' } }
+    if (& $contiene $script:Raiz) { return 'Contiene OptimizaPC' }
+    foreach ($s in "$env:LOCALAPPDATA\Microsoft", "$env:APPDATA\Microsoft", "$env:LOCALAPPDATA\Packages") {
+        if (& $dentro $s) { return 'Datos que usa Windows' }
+    }
+    # Imagenes de Windows montadas o copiadas en la raiz (por ejemplo C:\Mount\Windows).
+    $partes = $r.Substring($raiz.Length).TrimStart('\').Split('\')
+    if ($partes[0] -and (Test-Path -LiteralPath "$raiz\$($partes[0])\Windows\System32")) { return 'Contiene una instalación de Windows' }
+    $null
+}
+
+function Test-EnOneDrive([string]$Ruta) { $Ruta -match '\\OneDrive[^\\]*(\\|$)' }
+
+# ---------------------------------------------------------------- Juegos y programas
+
+# Carpetas donde los lanzadores instalan juegos, en todas las unidades del equipo.
+function Get-Bibliotecas {
+    $lista = New-Object System.Collections.Generic.List[string]
+    foreach ($pf in $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+        if (-not $pf) { continue }  # Windows de 32 bits no tiene la segunda
+        foreach ($s in 'EA Games', 'Epic Games\Games', 'Grinding Gear Games', 'Steam\steamapps\common', 'Ubisoft\Ubisoft Game Launcher\games') { $lista.Add("$pf\$s") }
+    }
+    if ($env:ProgramFiles) { $lista.Add("$env:ProgramFiles\Epic Games") }
+    foreach ($u in [IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady }) {
+        $l = $u.Name.TrimEnd('\')
+        foreach ($s in 'Riot Games', 'SteamLibrary\steamapps\common', 'EA Games') { $lista.Add("$l\$s") }
+        if ($l -ne $env:SystemDrive) { $lista.Add("$l\Epic Games") }
+    }
+    # Bibliotecas de Steam puestas en carpetas propias.
+    $vdf = "${env:ProgramFiles(x86)}\Steam\steamapps\libraryfolders.vdf"
+    if (Test-Path -LiteralPath $vdf) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($vdf), '"path"\s+"([^"]+)"')) {
+            $lista.Add($m.Groups[1].Value.Replace('\\', '\').TrimEnd('\') + '\steamapps\common')
+        }
+    }
+    $lista | Select-Object -Unique
+}
+
+function Find-Programa([string]$Carpeta, $Programas) {
+    $porRuta = @($Programas | Where-Object { $_.Carpeta -and
+        ($_.Carpeta -eq $Carpeta -or $_.Carpeta.StartsWith("$Carpeta\", [StringComparison]::OrdinalIgnoreCase)) })
+    if ($porRuta.Count -eq 1) { return $porRuta[0] }
+    if ($porRuta.Count -gt 1) { return $null }  # varios programas en la misma carpeta: no adivinar
+    $nombre = Split-Path $Carpeta -Leaf
+    $porNombre = @($Programas | Where-Object { $_.Nombre.Trim() -eq $nombre })
+    if ($porNombre.Count -eq 1) { return $porNombre[0] }
+}
+
+# Decide que se puede hacer con una ruta:
+#   Libre = borrar    Programa = desinstalar    Juego = borrar su carpeta (no tiene desinstalador)
+#   Contenedor = solo se entra    Oculto = afecta a Windows, no se muestra
+function Get-Clase([string]$Ruta, [bool]$EsCarpeta, $Programas) {
+    $r = [IO.Path]::GetFullPath($Ruta).TrimEnd('\')
+    $bajo = { param($base) $r.StartsWith("$base\", [StringComparison]::OrdinalIgnoreCase) }
+    # $ruta es igual a $base o esta dentro.
+    $bajo2 = { param($ruta, $base) $ruta -eq $base -or $ruta.StartsWith("$base\", [StringComparison]::OrdinalIgnoreCase) }
+    $clase = { param($estado, $unidad, $programa) [pscustomobject]@{ Estado = $estado; Unidad = $unidad; Programa = $programa } }
+
+    foreach ($b in Get-Bibliotecas) {
+        if (& $bajo $b) {
+            $unidad = "$b\" + $r.Substring($b.Length + 1).Split('\')[0]
+            if (-not [IO.Directory]::Exists($unidad)) { return & $clase 'Oculto' }
+            $p = Find-Programa $unidad $Programas
+            if ($p) { return & $clase 'Programa' $unidad $p }
+            return & $clase 'Juego' $unidad
+        }
+        if ($EsCarpeta -and [IO.Directory]::Exists($b) -and ($r -eq $b -or $b.StartsWith("$r\", [StringComparison]::OrdinalIgnoreCase))) {
+            return & $clase 'Contenedor'
+        }
+    }
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)} | Where-Object { $_ })) {
+        if ($r -eq $pf) { return & $clase 'Contenedor' }
+        if (& $bajo $pf) {
+            $nombre = $r.Substring($pf.Length + 1).Split('\')[0]
+            $unidad = "$pf\$nombre"
+            if ($nombre -match '^(Common Files|Microsoft.*|Windows.*|Internet Explorer|AMD|NVIDIA.*|Intel|Realtek|ModifiableWindowsApps|Reference Assemblies|MSBuild|dotnet|Uninstall Information|Riot Vanguard)$') { return & $clase 'Oculto' }
+            if (-not [IO.Directory]::Exists($unidad)) { return & $clase 'Oculto' }
+            # La unidad es la carpeta exacta donde se instalo el programa, no la del fabricante.
+            $propios = @($Programas | Where-Object { $_.Carpeta -and (& $bajo2 $_.Carpeta $unidad) -and
+                ($r -eq $_.Carpeta -or (& $bajo $_.Carpeta)) } | Sort-Object { $_.Carpeta.Length })
+            if ($propios) {
+                $carpeta = $propios[0].Carpeta
+                $mismos = @($propios | Where-Object { $_.Carpeta -eq $carpeta })
+                if ($mismos.Count -gt 1) {
+                    # Varios en la misma carpeta (programa y complemento): solo vale el que se llama como ella.
+                    $clave = (Split-Path $carpeta -Leaf) -replace '[^\p{L}\p{N}]', ''
+                    $mismos = @($mismos | Where-Object { ($_.Nombre -replace '[^\p{L}\p{N}]', '') -like "$clave*" })
+                }
+                if ($mismos.Count -eq 1) { return & $clase 'Programa' $carpeta $mismos[0] }
+                return & $clase 'Oculto'
+            }
+            if ($EsCarpeta -and @($Programas | Where-Object { $_.Carpeta -and (& $bajo2 $_.Carpeta $r) -and $_.Carpeta -ne $r })) { return & $clase 'Contenedor' }
+            $p = Find-Programa $unidad $Programas
+            if ($p -and (-not $p.Carpeta -or $p.Carpeta -eq $unidad)) { return & $clase 'Programa' $unidad $p }
+            return & $clase 'Oculto'
+        }
+    }
+    $motivo = Get-MotivoProteccion $r
+    if (-not $motivo) { return & $clase 'Libre' }
+    if ($EsCarpeta -and $motivo -match '^(Carpeta principal|Contiene OptimizaPC|Es un disco)') { return & $clase 'Contenedor' }
+    & $clase 'Oculto'
+}
+
+function Get-Consejo([string]$Ruta, [bool]$EsCarpeta) {
+    if (Test-EnOneDrive $Ruta) { return 'OneDrive: si sincroniza, borrar aquí también borra en la nube' }
+    $nombre = Split-Path $Ruta -Leaf
+    $padre = Split-Path $Ruta -Parent
+    if ($EsCarpeta -and $nombre -eq 'target' -and (Test-Path -LiteralPath "$padre\Cargo.toml")) { return 'Compilación: se vuelve a generar al compilar' }
+    if ($EsCarpeta -and $nombre -eq 'node_modules' -and (Test-Path -LiteralPath "$padre\package.json")) { return 'Dependencias: se reinstalan con npm' }
+    if ($Ruta -match '\\\.gradle\\caches$|\\npm-cache$|\\\.uv-cache$') { return 'Caché de desarrollo: se vuelve a descargar' }
+    if ($Ruta -match '\\Lightroom CC\\Data\\TemporaryEdits') { return 'Lightroom: confirma antes que esas ediciones estén guardadas' }
+    if ($Ruta -match '\\AppData\\') { return 'Datos de un programa: no borres si no sabes qué es' }
+    if (-not $EsCarpeta -and $nombre -match '\.(mkv|mp4|avi|mov|360|wmv)$') { return 'Video: borra si ya no lo quieres' }
+    if (-not $EsCarpeta -and $nombre -match '\.(zip|rar|7z|iso|exe|msi)$') { return 'Instalador o comprimido: suele poder volver a descargarse' }
+    if ($Ruta -match '\\Downloads\\') { return 'Descarga: borra si ya no la necesitas' }
+    ''
+}
+
+# Devuelve la fila a mostrar, o nada si la ruta afecta a Windows.
+function New-Elemento([string]$Ruta, [double]$Bytes, [bool]$EsCarpeta, [string]$Nombre, $Programas) {
+    $c = Get-Clase $Ruta $EsCarpeta $Programas
+    if ($c.Estado -eq 'Oculto') { return }
+    $tipo = if ($EsCarpeta) { 'Carpeta' } else { 'Archivo' }
+    $accion = 'Borrar'; $borrable = $true
+    switch ($c.Estado) {
+        'Libre' { $consejo = Get-Consejo $Ruta $EsCarpeta }
+        'Contenedor' { $consejo = 'Doble clic para entrar y elegir lo de dentro'; $borrable = $false }
+        default {
+            # Un archivo de un juego se muestra como el juego completo.
+            $Ruta = $c.Unidad; $Bytes = [OpcDisco]::Tamano($Ruta)
+            if ($c.Estado -eq 'Programa') {
+                $tipo = 'Programa'; $accion = 'Desinstalar'; $Nombre = $c.Programa.Nombre
+                $consejo = 'Se quita con su desinstalador oficial'
+            } else {
+                $tipo = 'Juego'; $Nombre = Split-Path $Ruta -Leaf
+                $consejo = 'Sin desinstalador registrado: se borra su carpeta. El lanzador puede seguir mostrándolo'
+            }
+        }
+    }
+    if (-not $Nombre) { $Nombre = Split-Path $Ruta -Leaf }
+    [pscustomobject]@{ Sel = $false; Nombre = $Nombre; Tipo = $tipo; Bytes = $Bytes
+        Tamano = $(if ($Bytes -lt 0) { '?' } else { Format-Tamano $Bytes }); Consejo = $consejo
+        Borrable = $borrable; Accion = $accion; Programa = $c.Programa; Ruta = $Ruta }
+}
+
+# ---------------------------------------------------------------- Vistas
+
+function Get-ContenidoCarpeta([string]$Ruta) {
+    Initialize-Disco
+    $programas = @(Get-ProgramasClasicos)
+    $dir = New-Object IO.DirectoryInfo $Ruta
+    try { $hijos = $dir.GetFileSystemInfos() } catch { throw "No se puede abrir $Ruta (prueba como administrador)." }
+    $lista = foreach ($h in $hijos) {
+        if ($h -is [IO.DirectoryInfo]) {
+            if (-not [OpcDisco]::Seguir($h)) { continue }
+            New-Elemento $h.FullName ([OpcDisco]::Tamano($h.FullName)) $true $h.Name $programas
+        } else {
+            $bytes = if ([OpcDisco]::SoloNube($h.Attributes)) { 0 } else { $h.Length }
+            if ($bytes -ge 1MB) { New-Elemento $h.FullName $bytes $false $h.Name $programas }
+        }
+    }
+    @($lista | Sort-Object Bytes -Descending | Select-Object -First 400)
+}
+
+function Get-ArchivosGrandes {
+    Initialize-Disco
+    $programas = @(Get-ProgramasClasicos)
+    $vistas = @{}
+    $lista = foreach ($f in [OpcDisco]::ArchivosGrandes() | Select-Object -First 600) {
+        $e = New-Elemento $f.Key $f.Value $false '' $programas
+        if ($e -and -not $vistas[$e.Ruta]) { $vistas[$e.Ruta] = $true; $e }
+    }
+    @($lista | Sort-Object Bytes -Descending | Select-Object -First 300)
+}
+
+# Lo que normalmente explica un disco lleno, de mayor a menor. Nada viene marcado.
+function Get-Sugerencias {
+    Initialize-Disco
+    $programas = @(Get-ProgramasClasicos)
+    $lista = New-Object System.Collections.Generic.List[object]
+    $vistas = @{}
+    $agregar = { param($ruta, $bytes, $esCarpeta, $nombre)
+        $e = New-Elemento $ruta $bytes $esCarpeta $nombre $programas
+        if ($e -and $e.Borrable -and -not $vistas[$e.Ruta]) { $vistas[$e.Ruta] = $true; $lista.Add($e) } }
+    $carpeta = { param($ruta, $minimo, $nombre)
+        $t = [OpcDisco]::Tamano($ruta); if ($t -ge $minimo) { & $agregar $ruta $t $true $nombre } }
+    $u = $env:USERPROFILE
+
+    foreach ($p in [OpcDisco]::Buscar('target', 500MB)) {
+        if (Test-Path -LiteralPath "$(Split-Path $p)\Cargo.toml") { & $agregar $p ([OpcDisco]::Tamano($p)) $true "target de $(Split-Path (Split-Path $p) -Leaf)" }
+    }
+    foreach ($p in [OpcDisco]::Buscar('node_modules', 500MB)) {
+        if ($p -notmatch 'node_modules.*node_modules' -and $p -notmatch '\\AppData\\|\\Program Files') {
+            & $agregar $p ([OpcDisco]::Tamano($p)) $true "node_modules de $(Split-Path (Split-Path $p) -Leaf)" }
+    }
+    & $carpeta "$u\.gradle\caches" 1GB 'Caché de Gradle'
+    & $carpeta "$env:LOCALAPPDATA\npm-cache" 1GB 'Caché de npm'
+    & $carpeta "$env:LOCALAPPDATA\Adobe\Lightroom CC\Data\TemporaryEdits" 1GB 'Ediciones temporales de Lightroom'
+
+    foreach ($f in [OpcDisco]::ArchivosGrandes()) {
+        $enSistema = [OpcDisco]::Raiz.StartsWith($env:SystemDrive, [StringComparison]::OrdinalIgnoreCase)
+        if ($f.Value -ge 1GB -and (-not $enSistema -or $f.Key.StartsWith("$u\", [StringComparison]::OrdinalIgnoreCase)) -and
+            $f.Key -notmatch '\\AppData\\|\\\.android\\') { & $agregar $f.Key $f.Value $false }
+    }
+
+    # Juegos y programas grandes.
+    $raices = @(@(Get-Bibliotecas) + $env:ProgramFiles + ${env:ProgramFiles(x86)} | Where-Object {
+        $_ -and $_.StartsWith([OpcDisco]::Raiz.Substring(0, 2), [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($r in $raices) {
+        Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue | ForEach-Object { & $carpeta $_.FullName 1GB '' }
+    }
+    @($lista.ToArray() | Sort-Object Bytes -Descending)
+}
+
+# ---------------------------------------------------------------- Borrado
+
+# Borra una carpeta sin entrar en enlaces ni uniones: del enlace se quita solo el enlace.
+function Remove-Arbol([IO.DirectoryInfo]$Dir) {
+    if ($Dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        # En OneDrive las carpetas normales tambien son puntos de analisis; solo los enlaces se quitan sin entrar.
+        if (-not (Test-EnOneDrive $Dir.FullName) -or (Get-Item -LiteralPath $Dir.FullName -Force).LinkType) { $Dir.Delete(); return }
+    }
+    foreach ($h in $Dir.GetFileSystemInfos()) {
+        try {
+            if ($h -is [IO.DirectoryInfo]) { Remove-Arbol $h }
+            else {
+                if ($h.Attributes -band [IO.FileAttributes]::ReadOnly) { $h.Attributes = 'Normal' }
+                $h.Delete()
+            }
+        } catch {}  # en uso o sin permiso: la carpeta queda y se avisa al final
+    }
+    $Dir.Attributes = 'Directory'
+    $Dir.Delete()
+}
+
+function Remove-Elementos([string[]]$Rutas, [bool]$Definitivo, [IntPtr]$Ventana = [IntPtr]::Zero) {
+    Initialize-Disco
+    $ok = 0; $bytes = 0.0; $avisos = @(); $borradas = @(); $programas = $null
+    foreach ($r in $Rutas) {
+        $motivo = Get-MotivoProteccion $r
+        if ($motivo) {
+            # Unica excepcion: la carpeta completa de un juego que no tiene desinstalador.
+            if (-not $programas) { $programas = @(Get-ProgramasClasicos) }
+            $c = Get-Clase $r $true $programas
+            if (-not ($c.Estado -eq 'Juego' -and $c.Unidad -eq $r.TrimEnd('\'))) { $avisos += "Protegido, no se toca: $r ($motivo)"; continue }
+        }
+        if (-not (Test-Path -LiteralPath $r)) { continue }
+        $item = Get-Item -LiteralPath $r -Force
+        $antes = if ($item.PSIsContainer) { [math]::Max(0, [OpcDisco]::Tamano($item.FullName)) } else { $item.Length }
+        try {
+            if (-not $Definitivo) {
+                $codigo = [OpcDisco]::Reciclar($item.FullName, $Ventana)
+                if ($codigo -eq -1) { throw 'Se canceló el envío a la papelera' }
+                if ($codigo -ne 0) { throw "Windows no pudo enviarlo a la papelera (código $codigo). Prueba con Eliminar / desinstalar" }
+            }
+            elseif ($item.PSIsContainer) { Remove-Arbol $item }
+            else { if ($item.IsReadOnly) { $item.IsReadOnly = $false }; $item.Delete() }
+        } catch { $avisos += "$r`n   $($_.Exception.GetBaseException().Message.TrimEnd('.'))." }
+        if ((Test-Path -LiteralPath $r) -and -not ($avisos -like "$r*")) { $avisos += "$r`n   Sigue en el disco: puede haber archivos en uso o sin permiso." }
+        if (-not (Test-Path -LiteralPath $r)) {
+            $ok++; $bytes += $antes; $borradas += $r
+            [OpcDisco]::Quitar($item.FullName, [long]$antes)
+        }
+    }
+    [pscustomobject]@{ Borrados = $ok; Bytes = $bytes; Tamano = Format-Tamano $bytes; Rutas = $borradas; Avisos = $avisos }
+}
+
+function Update-Medidas([string[]]$Rutas) {
+    Initialize-Disco
+    foreach ($r in $Rutas) { [OpcDisco]::Remedir($r) }
+}

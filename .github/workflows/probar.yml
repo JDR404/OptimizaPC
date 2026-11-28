@@ -1,0 +1,18 @@
+# Ejecuta las pruebas en equipos Windows limpios de GitHub, distintos al nuestro.
+name: Probar en otros Windows
+on: [push, workflow_dispatch]
+jobs:
+  probar:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pruebas del motor
+        shell: powershell
+        run: .\pruebas\Probar.ps1
+      - name: Equipos simulados
+        shell: powershell
+        run: .\pruebas\Simular.ps1
