@@ -49,4 +49,4 @@ Doble clic en `Iniciar.bat`. Para las funciones marcadas como administrador, usa
 - Si no abre, el motivo sale en pantalla y queda en `%LOCALAPPDATA%\OptimizaPC\errores.log`.
 - `pruebas\Simular.ps1` imita equipos distintos: WMI danado, usuario nuevo, Windows de 32 bits, otra unidad y carpeta de solo lectura.
 - `pruebas\ProbarEnSandbox.ps1` lo abre en un Windows limpio y desechable (necesita virtualizacion activada).
-- `.github\workflows\probar.yml` ejecuta las pruebas en Windows Server 2022 y 2025 si el proyecto se sube a GitHub.
+- `.github\workflows\probar.yml` ejecuta a mano las pruebas en Windows Server 2022 y 2025 (pestana Actions). Aun no se ha podido ejecutar: GitHub lo rechaza por un problema de facturacion de la cuenta.

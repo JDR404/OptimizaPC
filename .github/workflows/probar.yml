@@ -1,6 +1,6 @@
 # Ejecuta las pruebas en equipos Windows limpios de GitHub, distintos al nuestro.
 name: Probar en otros Windows
-on: [push, workflow_dispatch]
+on: workflow_dispatch  # a mano: la cuenta tiene Actions bloqueado por facturacion
 jobs:
   probar:
     strategy:
