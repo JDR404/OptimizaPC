@@ -9,6 +9,17 @@ Doble clic en `Iniciar.bat`. Para las funciones marcadas como administrador, usa
 "Reiniciar como administrador".
 Solo se abre una ventana: si ya esta abierto, volver a lanzarlo la trae al frente.
 
+## Version de un solo archivo
+
+`dist\OptimizaPC.exe` lleva todo dentro: se copia a cualquier PC y se abre con doble clic.
+Deja sus archivos en `%LOCALAPPDATA%\OptimizaPC\app` (alli queda tambien el historial).
+Para generarlo despues de un cambio:
+
+    powershell -ExecutionPolicy Bypass -File empaquetar\Construir.ps1
+
+No esta firmado: en otro PC, Windows SmartScreen puede avisar ("Mas informacion" y "Ejecutar de todas formas")
+y algun antivirus podria bloquearlo.
+
 ## Que hace
 
 | Pestana | Funcion |
