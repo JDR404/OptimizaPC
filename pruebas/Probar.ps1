@@ -113,6 +113,23 @@ try {
     $r = Remove-DePapelera @(Get-Papelera | Where-Object Origen -eq $mio)
     Assert ($r.Hechos -eq 1 -and -not (Get-Papelera | Where-Object Origen -eq $mio)) 'elimina de la papelera real solo ese archivo'
 
+    # Puntos de restauracion, simulados: no se crea ninguno real
+    $m = Get-Module Motor
+    $res = & $m {
+        $script:Fake = New-Object System.Collections.ArrayList
+        function script:Test-Admin { $true }
+        function script:Get-ComputerRestorePoint { $script:Fake }
+        function script:Checkpoint-Computer { param($Description, $RestorePointType, $ErrorAction, $WarningVariable, $WarningAction)
+            if ($script:Fake.Count -eq 0) { [void]$script:Fake.Add([pscustomobject]@{ SequenceNumber = 7; Description = $Description
+                CreationTime = [Management.ManagementDateTimeConverter]::ToDmtfDateTime((Get-Date)) }) } }
+        New-PuntoRestauracion 'prueba'
+        New-PuntoRestauracion 'otro'
+    }
+    Assert ($res[0].Creado -and $res[0].Mensaje -like '*prueba*') 'confirma el punto creado'
+    Assert (-not $res[1].Creado -and $res[1].Mensaje -like '*24 horas*') 'avisa si Windows no crea otro'
+    Import-Module (Join-Path $PSScriptRoot '..\modulos\Motor.psm1') -Force -DisableNameChecking
+    & (Get-Module Motor) { param($h) $script:Historial = $h } $histPrueba
+
     $clave = "HKCU:\Software\OptimizaPC_prueba_$PID"
     $e = [pscustomobject]@{ Nombre = 'Demo'; ClaveEstado = $clave }
     [void](Set-Inicio @($e) $false)

@@ -328,6 +328,7 @@ function Clear-Limpieza([string[]]$Id) {
 
 . (Join-Path $PSScriptRoot 'Disco.ps1')
 . (Join-Path $PSScriptRoot 'Papelera.ps1')
+. (Join-Path $PSScriptRoot 'Restauracion.ps1')
 
 # ---------------------------------------------------------------- Programas de inicio
 

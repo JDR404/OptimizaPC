@@ -46,6 +46,7 @@ if (-not $Captura -and -not (Enter-InstanciaUnica)) {
 
 $modulo = Join-Path $PSScriptRoot 'modulos\Motor.psm1'
 Import-Module $modulo -Force -DisableNameChecking
+. (Join-Path $PSScriptRoot 'modulos\Dialogos.ps1')
 
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -240,6 +241,29 @@ Import-Module $modulo -Force -DisableNameChecking
         </DockPanel>
       </TabItem>
 
+      <TabItem x:Name="TabRestaurar" Header="Restauración">
+        <DockPanel Margin="10">
+          <StackPanel DockPanel.Dock="Top">
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                       Text="Un punto de restauración permite devolver Windows a como estaba (sistema, controladores, registro y programas). No guarda ni recupera tus documentos, fotos o videos."/>
+            <TextBlock x:Name="TxtProteccion" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+              <Button x:Name="BtnCrearPunto" Content="Crear punto de restauración"/>
+              <Button x:Name="BtnProteger" Content="Activar protección" Visibility="Collapsed"/>
+              <Button x:Name="BtnRestaurarWin" Content="Restaurar el sistema..."/>
+              <Button x:Name="BtnPuntos" Content="Actualizar"/>
+            </StackPanel>
+          </StackPanel>
+          <DataGrid x:Name="GridPuntos" IsReadOnly="True">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Fecha" Binding="{Binding Fecha}" Width="150" ElementStyle="{StaticResource Celda}"/>
+              <DataGridTextColumn Header="Descripción" Binding="{Binding Descripcion}" Width="*" ElementStyle="{StaticResource Celda}"/>
+              <DataGridTextColumn Header="Número" Binding="{Binding Numero}" Width="90" ElementStyle="{StaticResource Celda}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+
       <TabItem Header="Optimizar">
         <DockPanel Margin="10">
           <StackPanel DockPanel.Dock="Top">
@@ -385,14 +409,19 @@ $reloj.Add_Tick({
 })
 $reloj.Start()
 
-function Show-Aviso([string]$Texto, [string]$Titulo = 'OptimizaPC') {
+function Show-Aviso([string]$Texto, [string]$Titulo = 'Aviso') {
     $ui.TxtEstado.Text = ($Texto -split "`n")[0]
-    if (-not $Captura) { [void][Windows.MessageBox]::Show($ventana, $Texto, $Titulo, 'OK', 'Information') }
+    if (-not $Captura) { [void](Show-Dialogo -Titulo $Titulo -Mensaje $Texto -Duena $ventana) }
 }
 
-function Confirm-Accion([string]$Texto) {
-    [Windows.MessageBox]::Show($ventana, $Texto, 'Confirmar', 'YesNo', 'Warning', 'No') -eq 'Yes'
+function Confirm-Accion {
+    param([string]$Titulo, [string]$Boton, [string]$Resumen, [string]$Mensaje, [object[]]$Filas, [string[]]$Alertas, [switch]$Peligro)
+    $tipo = if ($Peligro) { 'Peligro' } else { 'Pregunta' }
+    Show-Dialogo -Tipo $tipo -Titulo $Titulo -Resumen $Resumen -Mensaje $Mensaje -Filas $Filas -Alertas $Alertas -Aceptar $Boton -Cancelar 'Cancelar' -Duena $ventana
 }
+
+function Format-Cantidad([int]$N, [string]$Uno, [string]$Varios) { if ($N -eq 1) { "1 $Uno" } else { "$N $Varios" } }
+function Get-Total($Elementos) { Format-Tamano ($Elementos | Measure-Object Bytes -Sum).Sum }
 
 function Get-Marcados($Grid) {
     [void]$Grid.CommitEdit()
@@ -446,9 +475,10 @@ $ui.BtnAnalizar.Add_Click({ Update-Limpieza })
 $ui.BtnLimpiar.Add_Click({
     $m = @(Get-Marcados $ui.GridLimpieza)
     if (-not $m) { Show-Aviso 'No has marcado ninguna categoría.'; return }
-    $lista = ($m | ForEach-Object { " - $($_.Categoria): $($_.Tamano)" }) -join "`n"
-    $nota = if ($m.Id -contains 'papelera') { "`n`nOJO: la papelera se vacía entera. Si quieres revisarla antes, usa la pestaña Papelera." } else { '' }
-    if (-not (Confirm-Accion "Se borrarán definitivamente:`n`n$lista$nota`n`n¿Continuar?")) { return }
+    $filas = $m | ForEach-Object { New-Fila $_.Categoria $_.Tamano (Format-Cantidad $_.Archivos 'archivo' 'archivos') '' }
+    $alertas = @('No pasa por la papelera: no se puede deshacer.')
+    if ($m.Id -contains 'papelera') { $alertas += 'La papelera se vacía entera. Para revisarla antes, usa la pestaña Papelera.' }
+    if (-not (Confirm-Accion -Peligro -Titulo '¿Borrar lo marcado?' -Resumen "Se liberarán hasta $(Get-Total $m)" -Filas $filas -Alertas $alertas -Boton 'Borrar')) { return }
     Start-Tarea 'Limpiando...' { param($ids) Clear-Limpieza $ids } @(, [string[]]$m.Id) {
         param($res)
         $r = $res[0]
@@ -520,7 +550,7 @@ function Start-Desinstalacion($Programa) {
         $p = $res[0]
         $ui.TxtEstado.Text = $res[1]
         if ($p.Tipo -ne 'Tienda') {
-            Show-Aviso "Completa la desinstalación de $($p.Nombre) en su ventana.`n`nCuando termine, pulsa Aceptar aquí."
+            Show-Aviso "Completa la desinstalación en la ventana de $($p.Nombre).`n`nCuando termine, pulsa Entendido aquí." 'Desinstalación en curso'
         }
     }
 }
@@ -534,18 +564,23 @@ function Remove-Marcados([bool]$Definitivo) {
         Show-Aviso 'Los programas no van a la papelera. Márcalos y usa "Eliminar / desinstalar".'
         return
     }
-    $texto = ''
-    foreach ($grupo in @(@{ T = 'DESINSTALAR'; L = $programas }, @{ T = $(if ($Definitivo) { 'BORRAR DEFINITIVAMENTE (no pasa por la papelera ni se puede deshacer)' } else { 'Enviar a la papelera' }); L = $archivos })) {
-        if (-not $grupo.L) { continue }
-        $texto += "$($grupo.T): $($grupo.L.Count) elemento(s), $(Format-Tamano ($grupo.L | Measure-Object Bytes -Sum).Sum)`n"
-        $texto += ($grupo.L | Select-Object -First 10 | ForEach-Object { " - $($_.Nombre)  ($($_.Tamano))`n   $($_.Ruta)" }) -join "`n"
-        if ($grupo.L.Count -gt 10) { $texto += "`n ... y $($grupo.L.Count - 10) más" }
-        $texto += "`n`n"
+    $filas = @($programas | ForEach-Object { New-Fila $_.Nombre $_.Tamano $_.Ruta 'Se desinstalará: se abre su desinstalador.' })
+    $filas += @($archivos | ForEach-Object { New-Fila $_.Nombre $_.Tamano $_.Ruta $_.Consejo })
+    $cuantos = Format-Cantidad $m.Count 'elemento' 'elementos'
+    $alertas = @()
+    if (-not $Definitivo) {
+        $titulo = "¿Enviar $cuantos a la papelera?"; $boton = 'Enviar a la papelera'
+        $resumen = "$(Get-Total $m). Podrás recuperarlo; el espacio se libera al vaciar la papelera."
+    } else {
+        if ($programas -and $archivos) { $titulo = "¿Eliminar y desinstalar $($cuantos)?"; $boton = 'Eliminar y desinstalar' }
+        elseif ($programas) { $titulo = "¿Desinstalar $(Format-Cantidad $programas.Count 'programa' 'programas')?"; $boton = 'Desinstalar' }
+        else { $titulo = "¿Borrar $($cuantos) definitivamente?"; $boton = 'Borrar definitivamente' }
+        $resumen = "Se liberarán hasta $(Get-Total $m)"
+        if ($archivos) { $alertas += 'Lo que se borra no pasa por la papelera: no se puede deshacer.' }
     }
-    if ($archivos | Where-Object { Test-EnOneDrive $_.Ruta }) { $texto += "ATENCIÓN: hay elementos de OneDrive. Si está sincronizando, también se borran de la nube.`n`n" }
-    $avisos = @($archivos | Where-Object Consejo | Select-Object -ExpandProperty Consejo -Unique)
-    if ($avisos) { $texto += ($avisos -join "`n") + "`n`n" }
-    if (-not (Confirm-Accion "$($texto)¿Continuar?")) { return }
+    if ($archivos | Where-Object { Test-EnOneDrive $_.Ruta }) { $alertas += 'Hay elementos de OneDrive: si está sincronizando, también se borran de la nube.' }
+    $peligro = @{ Peligro = $Definitivo }
+    if (-not (Confirm-Accion @peligro -Titulo $titulo -Resumen $resumen -Filas $filas -Alertas $alertas -Boton $boton)) { return }
     if ($archivos) {
         $script:Definitivo = $Definitivo
         $mano = (New-Object Windows.Interop.WindowInteropHelper $ventana).Handle
@@ -595,10 +630,14 @@ function Show-ElementoPapelera {
 function Invoke-AccionPapelera([string]$Accion) {
     $m = @(Get-Marcados $ui.GridRec)
     if (-not $m) { Show-Aviso 'No has marcado nada.'; return }
-    $lista = ($m | Select-Object -First 12 | ForEach-Object { " - $($_.Nombre)  ($($_.Tamano))" }) -join "`n"
-    if ($m.Count -gt 12) { $lista += "`n ... y $($m.Count - 12) más" }
-    $titulo = if ($Accion -eq 'Eliminar') { 'ELIMINAR DEFINITIVAMENTE (no se puede deshacer)' } else { 'Restaurar a su sitio original' }
-    if (-not (Confirm-Accion "$($titulo): $($m.Count) elemento(s), $(Format-Tamano ($m | Measure-Object Bytes -Sum).Sum)`n`n$lista`n`n¿Continuar?")) { return }
+    $filas = $m | ForEach-Object { New-Fila $_.Nombre $_.Tamano $_.Origen '' }
+    $cuantos = Format-Cantidad $m.Count 'elemento' 'elementos'
+    $ok = if ($Accion -eq 'Eliminar') {
+        Confirm-Accion -Peligro -Titulo "¿Eliminar $($cuantos) para siempre?" -Resumen "Se liberarán $(Get-Total $m)" -Filas $filas -Alertas 'No se puede deshacer.' -Boton 'Eliminar para siempre'
+    } else {
+        Confirm-Accion -Titulo "¿Restaurar $($cuantos)?" -Resumen 'Vuelven a la carpeta donde estaban.' -Filas $filas -Boton 'Restaurar'
+    }
+    if (-not $ok) { return }
     $script:AccionPapelera = $Accion
     Start-Tarea "$Accion..." { param($a, $e) if ($a -eq 'Eliminar') { Remove-DePapelera $e } else { Restore-DePapelera $e } } @($Accion, $m) {
         param($res)
@@ -630,7 +669,7 @@ $ui.BtnRecTodos.Add_Click({
 $ui.BtnRecVaciar.Add_Click({
     $items = @($ui.GridRec.ItemsSource)
     if (-not $items) { Show-Aviso 'La papelera ya está vacía.'; return }
-    if (-not (Confirm-Accion "VACIAR LA PAPELERA: se eliminarán definitivamente $($items.Count) elemento(s), $(Format-Tamano ($items | Measure-Object Bytes -Sum).Sum).`n`nNo se puede deshacer. ¿Continuar?")) { return }
+    if (-not (Confirm-Accion -Peligro -Titulo '¿Vaciar toda la papelera?' -Resumen "$(Format-Cantidad $items.Count 'elemento' 'elementos'), $(Get-Total $items)" -Alertas 'Se elimina todo y no se puede deshacer.' -Boton 'Vaciar papelera')) { return }
     Start-Tarea 'Vaciando la papelera...' { Clear-PapeleraCompleta } @() {
         param($res)
         if ($res[0].Avisos) { Show-Aviso ($res[0].Avisos -join "`n") }
@@ -640,6 +679,43 @@ $ui.BtnRecVaciar.Add_Click({
 $ui.BtnVerPapelera.Add_Click({ $ui.Pestanas.SelectedItem = $ui.TabPapelera })
 $ui.Pestanas.Add_SelectionChanged({
     if ($_.OriginalSource -eq $ui.Pestanas -and $ui.Pestanas.SelectedItem -eq $ui.TabPapelera -and -not $script:Tarea) { Update-Papelera }
+})
+
+# ---- Restauracion ---------------------------------------------------------
+function Update-Restauracion {
+    Start-Tarea 'Consultando puntos de restauración...' { Get-InfoRestauracion } @() {
+        param($res)
+        $i = $res[0]
+        $ui.GridPuntos.ItemsSource = @($i.Puntos)
+        $ui.BtnProteger.Visibility = if ($i.Admin -and $i.Estado -eq 'Desactivada') { 'Visible' } else { 'Collapsed' }
+        $ui.BtnCrearPunto.IsEnabled = $i.Estado -ne 'Bloqueada'
+        $ui.TxtProteccion.Text = if ($i.Estado -eq 'Bloqueada') { 'Una política de este equipo tiene bloqueada la restauración del sistema.' }
+            elseif (-not $i.Admin) { "Protección del sistema: $($i.Estado.ToLower()). Para ver o crear puntos, usa 'Reiniciar como administrador'." }
+            elseif ($i.Estado -eq 'Desactivada') { 'La protección del sistema está desactivada: actívala para poder crear puntos.' }
+            else { "Protección activada. $(Format-Cantidad @($i.Puntos).Count 'punto guardado' 'puntos guardados')." }
+    }
+}
+$ui.BtnPuntos.Add_Click({ Update-Restauracion })
+$ui.BtnCrearPunto.Add_Click({
+    if (-not (Test-Admin)) { Show-Aviso "Para crear un punto de restauración, pulsa 'Reiniciar como administrador' (arriba a la derecha)." 'Se necesita administrador'; return }
+    if ((Get-EstadoProteccion) -eq 'Desactivada') { Show-Aviso 'Primero pulsa Activar protección.' 'Protección desactivada'; return }
+    if (-not (Confirm-Accion -Titulo '¿Crear un punto de restauración?' -Mensaje 'Puede tardar un par de minutos.' -Boton 'Crear punto')) { return }
+    Start-Tarea 'Creando el punto de restauración...' { New-PuntoRestauracion } @() {
+        param($res)
+        Show-Aviso $res[0].Mensaje $(if ($res[0].Creado) { 'Punto creado' } else { 'No se creó' })
+        Update-Restauracion
+    }
+})
+$ui.BtnProteger.Add_Click({
+    if (-not (Confirm-Accion -Titulo '¿Activar la protección del sistema?' -Mensaje "Se activa en el disco $env:SystemDrive. Windows reservará parte del disco para guardar los puntos." -Boton 'Activar')) { return }
+    Start-Tarea 'Activando la protección...' { Enable-Proteccion } @() { param($res) Show-Aviso $res[0] 'Listo'; Update-Restauracion }
+})
+$ui.BtnRestaurarWin.Add_Click({
+    # El asistente de Windows muestra los puntos y pide confirmacion antes de cambiar nada.
+    try { Start-Process rstrui.exe -ErrorAction Stop } catch { Show-Aviso "No se pudo abrir Restaurar sistema: $($_.Exception.Message)" }
+})
+$ui.Pestanas.Add_SelectionChanged({
+    if ($_.OriginalSource -eq $ui.Pestanas -and $ui.Pestanas.SelectedItem -eq $ui.TabRestaurar -and -not $script:Tarea) { Update-Restauracion }
 })
 
 # ---- Optimizar ------------------------------------------------------------
@@ -655,7 +731,9 @@ function Switch-Inicio([bool]$Activar) {
     $m = @(Get-Marcados $ui.GridInicio)
     if (-not $m) { Show-Aviso 'No has marcado ningún programa.'; return }
     $verbo = if ($Activar) { 'Activar' } else { 'Desactivar' }
-    if (-not (Confirm-Accion "$verbo en el arranque:`n`n$(($m.Nombre | ForEach-Object { " - $_" }) -join "`n")")) { return }
+    $filas = $m | ForEach-Object { New-Fila $_.Nombre '' $_.Comando '' }
+    $resumen = if ($Activar) { 'Volverán a abrirse al encender el equipo.' } else { 'No se desinstalan y puedes volver a activarlos.' }
+    if (-not (Confirm-Accion -Titulo "¿$verbo $(Format-Cantidad $m.Count 'programa' 'programas') del arranque?" -Resumen $resumen -Filas $filas -Boton $verbo)) { return }
     Start-Tarea 'Aplicando cambios...' { param($e, $a) Set-Inicio $e $a } @($m, $Activar) {
         param($res)
         if ($res[0].Avisos) { Show-Aviso ($res[0].Avisos -join "`n") }
@@ -673,7 +751,7 @@ $ui.BtnPlan.Add_Click({
 })
 $ui.BtnDns.Add_Click({ Start-Tarea 'Vaciando caché DNS...' { Clear-Dns } @() { param($res) Show-Aviso $res[0] } })
 $ui.BtnDiscos.Add_Click({
-    if (Confirm-Accion 'Optimizar los discos puede tardar varios minutos. ¿Continuar?') {
+    if (Confirm-Accion -Titulo '¿Optimizar los discos?' -Mensaje 'Puede tardar varios minutos.' -Boton 'Optimizar') {
         Start-Tarea 'Optimizando discos...' { Optimize-Discos } @() { param($res) Show-Aviso $res[0] }
     }
 })
@@ -681,8 +759,8 @@ function Start-Consola([string]$Comando) {
     try { Start-Process cmd.exe -ArgumentList "/k $Comando" -Verb RunAs -ErrorAction Stop }
     catch { $ui.TxtEstado.Text = 'Se cancelo el permiso de administrador.' }
 }
-$ui.BtnSfc.Add_Click({ if (Confirm-Accion 'Se abrirá una consola de administrador con sfc /scannow (10 a 20 minutos). ¿Continuar?') { Start-Consola 'sfc /scannow' } })
-$ui.BtnDism.Add_Click({ if (Confirm-Accion 'Se abrirá una consola de administrador con DISM /RestoreHealth (usa internet). ¿Continuar?') { Start-Consola 'DISM /Online /Cleanup-Image /RestoreHealth' } })
+$ui.BtnSfc.Add_Click({ if (Confirm-Accion -Titulo '¿Reparar archivos de Windows?' -Mensaje 'Se abre una consola de administrador con sfc /scannow. Tarda de 10 a 20 minutos.' -Boton 'Reparar') { Start-Consola 'sfc /scannow' } })
+$ui.BtnDism.Add_Click({ if (Confirm-Accion -Titulo '¿Reparar la imagen de Windows?' -Mensaje 'Se abre una consola de administrador con DISM /RestoreHealth. Usa internet.' -Boton 'Reparar') { Start-Consola 'DISM /Online /Cleanup-Image /RestoreHealth' } })
 
 # ---- Desinstalar ----------------------------------------------------------
 $script:Programas = @()
@@ -706,8 +784,8 @@ $ui.BtnDesinstalar.Add_Click({
     [void]$ui.GridProgramas.CommitEdit()
     $m = @($script:Programas | Where-Object Sel)
     if (-not $m) { Show-Aviso 'No has marcado ningún programa.'; return }
-    $lista = ($m | ForEach-Object { " - $($_.Nombre)" }) -join "`n"
-    if (-not (Confirm-Accion "¿Desinstalar $($m.Count) programa(s)?`n`n$lista`n`nLas apps de la Tienda se quitan directamente; los demas abren su desinstalador.")) { return }
+    $filas = $m | ForEach-Object { New-Fila $_.Nombre $_.Tamano $_.Editor $(if ($_.Tipo -eq 'Tienda') { 'App de la Tienda: se quita directamente.' } else { 'Se abre su desinstalador.' }) }
+    if (-not (Confirm-Accion -Peligro -Titulo "¿Desinstalar $(Format-Cantidad $m.Count 'programa' 'programas')?" -Filas $filas -Boton 'Desinstalar')) { return }
     foreach ($p in $m) { Start-Desinstalacion $p }
     Update-Programas
 })
@@ -735,6 +813,7 @@ $ventana.Add_ContentRendered({
         Update-Limpieza
         Update-Programas
         Update-Papelera
+        Update-Restauracion
         if ($env:OPC_CAPTURA_DISCO) { $ui.BtnMedir.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))) }
         $script:Paso = 0
         $foto = New-Object Windows.Threading.DispatcherTimer
