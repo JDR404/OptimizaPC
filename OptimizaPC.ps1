@@ -516,7 +516,8 @@ function Set-Vista([string]$Vista, [string]$Carpeta) {
             'Sobrantes' { if (@($res).Count) { 'Carpetas vacías y datos de programas que parecen ya no estar instalados. Es una suposición: revisa cada una, mira su ruta y envíalas a la papelera.' } else { 'No se encontraron carpetas vacías ni datos sobrantes.' } }
             default { "$($script:Carpeta)  -  doble clic en una carpeta para entrar." }
         }
-        $ui.TxtDisco.Text = "$($script:UltimoBorrado)  Libre: $libre.  $que".Trim()
+        $omitidas = if ([OpcDisco]::SinAcceso -gt 0) { " $([OpcDisco]::SinAcceso) carpetas no se pudieron leer (sin permiso o ruta demasiado larga): no se cuentan." } else { '' }
+        $ui.TxtDisco.Text = "$($script:UltimoBorrado)  Libre: $libre.  $que$omitidas".Trim()
         $script:UltimoBorrado = ''
     }
 }
@@ -588,7 +589,8 @@ function Remove-Marcados([bool]$Definitivo) {
     if ($archivos) {
         $script:Definitivo = $Definitivo
         $mano = (New-Object Windows.Interop.WindowInteropHelper $ventana).Handle
-        Start-Tarea 'Borrando... puede tardar en carpetas grandes.' { param($rutas, $def, $v) Remove-Elementos $rutas $def $v } @([string[]]$archivos.Ruta, $Definitivo, $mano) {
+        $huellas = @{}; foreach ($a in $archivos) { if ($a.Huella) { $huellas[$a.Ruta] = $a.Huella } }
+        Start-Tarea 'Borrando... puede tardar en carpetas grandes.' { param($rutas, $def, $v, $h) Remove-Elementos $rutas $def $v $h } @([string[]]$archivos.Ruta, $Definitivo, $mano, $huellas) {
             param($res)
             $r = $res[0]
             $que = if ($script:Definitivo) { 'Liberado' } else { 'Enviado a la papelera' }

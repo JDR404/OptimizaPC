@@ -130,6 +130,33 @@ try {
     Assert ((Get-MotivoProteccion "$corto\Algo\x.dll") -ne $null) 'protege Program Files escrito con nombre corto 8.3'
     $ajeno = [pscustomobject]@{ Contenido = "$base\origen\`$Rtrampa.txt"; Ficha = 'x'; Nombre = 'x'; Bytes = 0 }
     Assert (-not (Test-ElementoPapelera $ajeno)) 'la papelera no acepta rutas que solo parecen de papelera'
+    # Regresion (auditoria B-04): solo se borra lo mismo que se mostro y confirmo
+    $tc = Join-Path $base 'toctou'; New-Item -ItemType Directory -Force "$tc\carpeta", "$tc\otro" | Out-Null
+    'contenido' | Set-Content "$tc\archivo.txt"; 'x' | Set-Content "$tc\carpeta\dentro.txt"; 'y' | Set-Content "$tc\otro\z.txt"
+    $h = @{}; foreach ($r in "$tc\archivo.txt", "$tc\carpeta") { $h[$r] = Get-Huella $r }
+    Start-Sleep -Milliseconds 50
+    'contenido distinto y mas largo' | Set-Content "$tc\archivo.txt"             # el archivo cambia tras la lista
+    Remove-Item "$tc\carpeta" -Recurse -Force                                       # la carpeta se reemplaza por un enlace
+    New-Item -ItemType Junction -Path "$tc\carpeta" -Target "$tc\otro" | Out-Null
+    $rm = Remove-Elementos @("$tc\archivo.txt", "$tc\carpeta") $true ([IntPtr]::Zero) $h
+    Assert ($rm.Borrados -eq 0 -and (Test-Path "$tc\archivo.txt") -and (Test-Path "$tc\otro\z.txt")) 'no borra lo que cambio despues de la lista (archivo y enlace)'
+    Assert (@($rm.Avisos | Where-Object { $_ -like 'Cambi*' }).Count -eq 2) 'avisa de cada elemento que cambio'
+    $h2 = @{ "$tc\archivo.txt" = (Get-Huella "$tc\archivo.txt") }
+    $rm = Remove-Elementos @("$tc\archivo.txt") $true ([IntPtr]::Zero) $h2
+    Assert ($rm.Borrados -eq 1 -and -not (Test-Path "$tc\archivo.txt")) 'borra lo que sigue igual a lo mostrado'
+    Assert ((@(Get-ContenidoCarpeta $tc | Where-Object Nombre -eq 'otro')[0].Huella) -like 'D|*') 'la lista incluye la huella de cada elemento'
+    # Regresion (auditoria B-05): otra unidad con Windows y Program Files tambien se protege
+    $letra = ([char[]](90..70) | Where-Object { -not (Test-Path "$($_):\") } | Select-Object -First 1)
+    if ($letra) {
+        $otra = Join-Path $base 'otraUnidad'
+        New-Item -ItemType Directory -Force "$otra\Windows\System32", "$otra\Program Files\App", "$otra\Datos" | Out-Null
+        subst "${letra}:" $otra
+        try {
+            Assert ((Get-MotivoProteccion "${letra}:\Windows\System32\a.dll") -eq 'Es de Windows') 'protege el Windows de otra unidad'
+            Assert ((Get-MotivoProteccion "${letra}:\Program Files\App\a.dll") -like 'Programa*') 'protege Program Files de otra unidad'
+            Assert ((Get-MotivoProteccion "${letra}:\Datos\a.txt") -eq $null) 'permite datos normales en otra unidad'
+        } finally { subst "${letra}:" /d }
+    } else { '  OMITIDA  no hay letra de unidad libre para la prueba de otra unidad' }
     $od = Join-Path $base 'OneDrive\carpeta'
     New-Item -ItemType Directory -Force $od | Out-Null
     'x' | Set-Content "$od\a.zip"

@@ -5,12 +5,12 @@ Estado: **propuesta**. Nada de esto está implementado salvo lo marcado "hecho" 
 ## Etapa 1 — Estabilización (siguiente)
 | Elemento | Hallazgo | Decisión |
 |---|---|---|
-| Resolver elevación con scripts en carpeta escribible | B-01 (P1) | **Implementar inmediatamente** (requiere decidir dónde extraer la copia elevada y cómo verificarla) |
+| Elevación con scripts en carpeta escribible | B-01 (P1) | **Hecho** (extracción en Archivos de programa, verificado) |
 | Cuarentena con manifiesto y restauración | B-03 (P2) | Implementar próximamente; **antes** de ampliar el borrado automático |
-| Plan de limpieza en dos etapas con identidad del archivo (FileId, tamaño, fecha) | B-04 | Implementar próximamente |
-| Windows Update: no borrar si hay actualización en curso | B-02 | Investigar documentación oficial, luego implementar |
-| Protección de otras unidades | B-05 | Implementar próximamente |
-| Informar "N carpetas no se pudieron leer" | B-08 | Implementar próximamente |
+| Identidad del archivo entre lista y borrado | B-04 | **Hecho** (huella). El plan formal en dos etapas sigue pendiente |
+| Windows Update: no borrar si hay actualización en curso | B-02 | **Hecho** (guardia por procesos; falta probarlo con una actualización real) |
+| Protección de otras unidades | B-05 | **Hecho** |
+| Informar "N carpetas no se pudieron leer" | B-08 | **Hecho** |
 
 ## Etapa 2 — Consolidación
 - Separar la lógica de `OptimizaPC.ps1` (UI y lógica mezcladas) sin reescribir.

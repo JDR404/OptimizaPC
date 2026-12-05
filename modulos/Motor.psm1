@@ -265,6 +265,11 @@ function Get-TamanoPapelera {
     } catch { [pscustomobject]@{ Bytes = 0; Archivos = 0 } }
 }
 
+# Windows esta instalando o preparando una actualizacion: no se toca su carpeta de descargas.
+function Test-ActualizacionEnCurso {
+    [bool](Get-Process -Name TiWorker, TrustedInstaller, MoUsoCoreWorker, wusa -ErrorAction SilentlyContinue)
+}
+
 function Get-Limpieza {
     $admin = Test-Admin
     foreach ($cat in Get-CategoriasLimpieza) {
@@ -280,6 +285,7 @@ function Get-Limpieza {
         $nota = ''
         if ($cat.Admin -and -not $admin) { $nota = 'Requiere administrador' }
         elseif ($cat.Proceso -and (Get-Process $cat.Proceso -ErrorAction SilentlyContinue)) { $nota = 'Cierra el navegador antes de limpiar' }
+        elseif ($cat.Id -eq 'wupdate' -and (Test-ActualizacionEnCurso)) { $nota = 'Windows está actualizando: inténtalo más tarde' }
         [pscustomobject]@{ Sel = ($cat.Marcar -and -not $nota -and $n -gt 0); Id = $cat.Id; Categoria = $cat.Nombre
             Archivos = $n; Bytes = $bytes; Tamano = Format-Tamano $bytes; Nota = $nota }
     }
@@ -315,6 +321,7 @@ function Clear-Limpieza([string[]]$Id) {
     foreach ($cat in Get-CategoriasLimpieza | Where-Object { $Id -contains $_.Id }) {
         if ($cat.Admin -and -not $admin) { $avisos += "$($cat.Nombre): requiere administrador."; continue }
         if ($cat.Proceso -and (Get-Process $cat.Proceso -ErrorAction SilentlyContinue)) { $avisos += "$($cat.Nombre): el navegador está abierto."; continue }
+        if ($cat.Id -eq 'wupdate' -and (Test-ActualizacionEnCurso)) { $avisos += "$($cat.Nombre): Windows está actualizando, se omite."; continue }
         foreach ($ruta in $cat.Rutas) {
             $r = Clear-Carpeta $ruta (Get-Date).AddHours(-$cat.Horas)
             $bytes += $r.Bytes; $ok += $r.Borrados; $saltados += $r.Saltados

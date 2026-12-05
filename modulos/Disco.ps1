@@ -216,6 +216,12 @@ function Get-MotivoProteccion([string]$Ruta) {
     foreach ($s in 'Recovery', 'System Volume Information', '$Recycle.Bin', 'Boot', 'EFI', '$WinREAgent') {
         if (& $dentro "$raiz\$s") { return 'Es del sistema' }
     }
+    # Lo mismo en cualquier otra unidad (otro Windows instalado, o programas en D:\Program Files).
+    if ((& $dentro "$raiz\Windows") -and (Test-Path -LiteralPath "$raiz\Windows\System32")) { return 'Es de Windows' }
+    foreach ($s in 'Program Files', 'Program Files (x86)') {
+        if (& $dentro "$raiz\$s") { return 'Programa o juego instalado: quítalo desde Desinstalar o su lanzador' }
+    }
+    if (& $dentro "$raiz\ProgramData") { return 'Datos de programas instalados' }
     if ([IO.Path]::GetDirectoryName($r).TrimEnd('\') -eq $raiz -and -not [IO.Directory]::Exists($r) -and
         ($raiz -eq $env:SystemDrive -or (Split-Path $r -Leaf) -match '^(pagefile|swapfile|hiberfil)\.sys$')) { return 'Archivo del sistema en la raíz del disco' }
 
@@ -345,6 +351,16 @@ function Get-Consejo([string]$Ruta, [bool]$EsCarpeta) {
     ''
 }
 
+# Identifica lo que el usuario vio en la lista. Se vuelve a calcular antes de borrar: si cambio
+# (otro archivo con el mismo nombre, un enlace en su lugar, contenido modificado) no se toca.
+function Get-Huella([string]$Ruta) {
+    $i = Get-Item -LiteralPath $Ruta -Force -ErrorAction SilentlyContinue
+    if (-not $i) { return $null }
+    $enlace = [bool]($i.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    if ($i.PSIsContainer) { "D|$($i.CreationTimeUtc.Ticks)|$enlace" }
+    else { "F|$($i.CreationTimeUtc.Ticks)|$($i.Length)|$($i.LastWriteTimeUtc.Ticks)|$enlace" }
+}
+
 # Devuelve la fila a mostrar, o nada si la ruta afecta a Windows.
 function New-Elemento([string]$Ruta, [double]$Bytes, [bool]$EsCarpeta, [string]$Nombre, $Programas) {
     $c = Get-Clase $Ruta $EsCarpeta $Programas
@@ -369,7 +385,7 @@ function New-Elemento([string]$Ruta, [double]$Bytes, [bool]$EsCarpeta, [string]$
     if (-not $Nombre) { $Nombre = Split-Path $Ruta -Leaf }
     [pscustomobject]@{ Sel = $false; Nombre = $Nombre; Tipo = $tipo; Bytes = $Bytes
         Tamano = $(if ($Bytes -lt 0) { '?' } else { Format-Tamano $Bytes }); Consejo = $consejo
-        Borrable = $borrable; Accion = $accion; Programa = $c.Programa; Ruta = $Ruta }
+        Borrable = $borrable; Accion = $accion; Programa = $c.Programa; Ruta = $Ruta; Huella = $(if ($borrable) { Get-Huella $Ruta }) }
 }
 
 # ---------------------------------------------------------------- Vistas
@@ -545,10 +561,14 @@ function Remove-Arbol([IO.DirectoryInfo]$Dir) {
     $Dir.Delete()
 }
 
-function Remove-Elementos([string[]]$Rutas, [bool]$Definitivo, [IntPtr]$Ventana = [IntPtr]::Zero) {
+function Remove-Elementos([string[]]$Rutas, [bool]$Definitivo, [IntPtr]$Ventana = [IntPtr]::Zero, $Huellas = $null) {
     Initialize-Disco
     $ok = 0; $bytes = 0.0; $avisos = @(); $borradas = @(); $programas = $null
     foreach ($r in $Rutas) {
+        # Debe ser exactamente lo que se mostro y confirmo (si se paso la huella de la lista).
+        if ($Huellas -and $Huellas.ContainsKey($r) -and $Huellas[$r] -and $Huellas[$r] -ne (Get-Huella $r)) {
+            $avisos += "Cambió desde que lo revisaste, no se toca: $r"; continue
+        }
         $motivo = Get-MotivoProteccion $r
         if ($motivo) {
             # Unica excepcion: la carpeta completa de un juego que no tiene desinstalador.

@@ -13,7 +13,7 @@
 
 ## Privilegios
 - Para ver todos los puntos de restauración, crearlos o cambiar el espacio reservado hace falta administrador.
-- **Hallazgo B-01 abierto:** el modo administrador ejecuta scripts de una carpeta que el usuario puede modificar.
+- El `.exe` en modo administrador se extrae en `%ProgramFiles%\OptimizaPC\app` (queda esa carpeta pequeña tras la primera elevación; se puede borrar sin consecuencias). La versión en carpeta (`Iniciar.bat`) ejecuta sus scripts desde donde esté: debe estar en una carpeta de confianza.
 
 ## Compatibilidad (solo lo realmente probado)
 | Entorno | Estado |
