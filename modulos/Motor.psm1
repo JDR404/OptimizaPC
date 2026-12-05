@@ -5,6 +5,8 @@ $script:Historial = Join-Path $script:Raiz 'datos\historial.json'
 # Si la carpeta del programa es de solo lectura, el historial va a la del usuario.
 $script:HistorialAlterno = Join-Path "$env:LOCALAPPDATA" 'OptimizaPC\historial.json'
 if (-not (Test-Path $script:Historial) -and (Test-Path $script:HistorialAlterno)) { $script:Historial = $script:HistorialAlterno }
+# La version de un solo archivo guarda sus datos aparte del codigo, igual con o sin administrador.
+if ($env:OPC_DATOS) { $script:Historial = Join-Path $env:OPC_DATOS 'historial.json'; $script:HistorialAlterno = $script:Historial }
 
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -211,6 +213,8 @@ function Invoke-Benchmark {
 function Get-Historial {
     if (-not (Test-Path $script:Historial)) { return }
     $json = Get-Content $script:Historial -Raw -Encoding UTF8 | ConvertFrom-Json
+    # Windows PowerShell 5.1 a veces guarda una lista como { "value": [...], "Count": n }: se acepta ese formato.
+    if ($json -and $json.PSObject.Properties['value']) { $json = $json.value }
     $json | ForEach-Object { $_ }
 }
 

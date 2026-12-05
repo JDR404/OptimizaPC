@@ -816,7 +816,13 @@ $ui.BtnDesinstalar.Add_Click({
 $ui.BtnAdmin.Add_Click({
     try {
         Exit-InstanciaUnica  # la nueva ventana necesita el turno
-        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ErrorAction Stop -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$PSCommandPath`""
+        if ($env:OPC_EXE -and (Test-Path -LiteralPath $env:OPC_EXE) -and $env:OPC_EXE -like '*.exe') {
+            # Versión de un solo archivo: se eleva el .exe, que se extrae en una carpeta que solo un administrador puede modificar.
+            Start-Process -FilePath $env:OPC_EXE -Verb RunAs -ErrorAction Stop
+        } else {
+            # Versión en carpeta (Iniciar.bat): ejecuta los scripts de esta carpeta, que debe ser de confianza.
+            Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ErrorAction Stop -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$PSCommandPath`""
+        }
         $ventana.Close()
     } catch {
         [void](Enter-InstanciaUnica)

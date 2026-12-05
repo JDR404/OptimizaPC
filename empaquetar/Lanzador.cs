@@ -16,7 +16,15 @@ static class Lanzador {
     [STAThread]
     static int Main(string[] args) {
         try {
-            string destino = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"OptimizaPC\app");
+            // Con privilegios de administrador los scripts se ejecutan desde Archivos de programa, donde un
+            // usuario normal no puede modificarlos. Sin privilegios, desde la carpeta del usuario.
+            // (Si no, cualquier programa del usuario podria cambiar los scripts antes de aceptar el aviso UAC.)
+            bool elevado = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string destino = elevado
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"OptimizaPC\app")
+                : Path.Combine(local, @"OptimizaPC\app");
             Extraer(destino);
 
             string powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
@@ -29,6 +37,10 @@ static class Lanzador {
             inicio.UseShellExecute = false;
             inicio.CreateNoWindow = true;
             inicio.WorkingDirectory = destino;
+            // La app vuelve a pedir administrador abriendo este mismo .exe (no sus scripts) y guarda sus datos
+            // siempre en la misma carpeta del usuario, con o sin privilegios.
+            inicio.EnvironmentVariables["OPC_EXE"] = Application.ExecutablePath;
+            inicio.EnvironmentVariables["OPC_DATOS"] = Path.Combine(local, @"OptimizaPC\datos");
             var proceso = Process.Start(inicio);
             // Con argumentos (pruebas) se espera y se devuelve el resultado.
             if (args.Length == 0) return 0;

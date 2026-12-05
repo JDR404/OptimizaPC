@@ -44,7 +44,11 @@ function Get-Papelera([string[]]$Carpetas) {
 
 # Solo se actua sobre archivos $R que esten dentro de una papelera.
 function Test-ElementoPapelera($Elemento) {
-    (Split-Path $Elemento.Contenido -Leaf).StartsWith('$R') -and $Elemento.Contenido -match '\\\$Recycle\.Bin\\|\\opc_prueba_'
+    # Debe estar DENTRO de la papelera de una unidad (no basta con que el texto la mencione).
+    # $script:PapeleraPrueba solo lo usan las pruebas automaticas, con una carpeta temporal propia.
+    (Split-Path $Elemento.Contenido -Leaf).StartsWith('$R') -and
+        ($Elemento.Contenido -match '^[A-Za-z]:\\\$Recycle\.Bin\\' -or
+         ($script:PapeleraPrueba -and $Elemento.Contenido.StartsWith($script:PapeleraPrueba, [StringComparison]::OrdinalIgnoreCase)))
 }
 
 function Remove-DePapelera($Elementos) {

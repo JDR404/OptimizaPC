@@ -131,6 +131,36 @@ public static class OpcDisco {
             }
     }
 
+    // True si algun archivo de dentro se modifico despues de $limite. Sale en cuanto encuentra uno,
+    // no sigue enlaces y ante un error de acceso lo trata como "en uso" (lo seguro).
+    public static bool HayRecientes(string ruta, DateTime limite) {
+        var pila = new Stack<string>(); pila.Push(ruta);
+        while (pila.Count > 0) {
+            try {
+                var d = new DirectoryInfo(pila.Pop());
+                foreach (var h in d.EnumerateFileSystemInfos()) {
+                    if (h is DirectoryInfo) { if ((h.Attributes & FileAttributes.ReparsePoint) == 0) pila.Push(h.FullName); }
+                    else if (h.LastWriteTime > limite) return true;
+                }
+            } catch { return true; }
+        }
+        return false;
+    }
+
+    // Devuelve la primera carpeta ANTERIOR a la ruta que sea un enlace o union (no cuenta la propia ruta
+    // ni los puntos de analisis de OneDrive). Borrar a traves de ella tocaria archivos de otro sitio.
+    public static string AncestroEnlace(string ruta) {
+        try {
+            for (var p = Path.GetDirectoryName(ruta.TrimEnd('\\')); !string.IsNullOrEmpty(p); p = Path.GetDirectoryName(p)) {
+                if (Path.GetPathRoot(p).TrimEnd('\\').Equals(p.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) break;
+                var d = new DirectoryInfo(p);
+                if (d.Exists && (d.Attributes & FileAttributes.ReparsePoint) != 0
+                    && p.IndexOf("\\OneDrive", StringComparison.OrdinalIgnoreCase) < 0) return p;
+            }
+        } catch { }
+        return null;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct Operacion {
         public IntPtr ventana; public uint funcion; public IntPtr origen; public IntPtr destino;
@@ -165,9 +195,15 @@ function Invoke-AnalisisDisco([string]$Ruta) {
 
 # Devuelve por que no se puede borrar una ruta, o $null si se puede.
 function Get-MotivoProteccion([string]$Ruta) {
+    # Solo rutas absolutas de una unidad local, sin comodines ni flujos alternativos (archivo:flujo).
+    if ($Ruta -notmatch '^[A-Za-z]:\\' -or $Ruta -match '[*?<>|"]' -or $Ruta.Substring(2) -match ':') { return 'Ruta no válida' }
     $r = [IO.Path]::GetFullPath($Ruta).TrimEnd('\')
     $raiz = [IO.Path]::GetPathRoot("$r\").TrimEnd('\')
-    $dentro = { param($base) $base -and ($r -eq $base.TrimEnd('\') -or $r.StartsWith($base.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) }
+    # Una carpeta intermedia que sea un enlace llevaria el borrado fuera de lo que se ve.
+    Initialize-Disco
+    $enlace = [OpcDisco]::AncestroEnlace($r)
+    if ($enlace) { return "La ruta pasa por un enlace o unión ($enlace): no se toca" }
+    $dentro ={ param($base) $base -and ($r -eq $base.TrimEnd('\') -or $r.StartsWith($base.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) }
     $contiene = { param($otra) $otra -eq $r -or $otra.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase) }
 
     if ($r -eq $raiz) { return 'Es un disco completo' }
@@ -415,6 +451,7 @@ function Get-Sobrantes {
     $limpia = { param($t) ($t -replace '[^\p{L}\p{N}]', '').ToLowerInvariant() }
     $lista = New-Object System.Collections.Generic.List[object]
     $vistas = @{}
+    $esProyecto = @{}
     $ahora = Get-Date
 
     # 1) Carpetas sin ningun archivo
@@ -427,16 +464,22 @@ function Get-Sobrantes {
         if ((Split-Path $v -Leaf) -match '^\$') { continue }
         # Estructura que un programa o proyecto suele esperar encontrar: no se ofrece aunque este vacia.
         if ((Split-Path $v -Leaf) -match '^(tmp|temp|data|logs?|cache|backup|migrations|media|renders?|output|assets|tests?|unit|lib|bin|plugins?|modules?|public|storage|uploads|docs?|src|config|resources?|specs?|examples?|incremental)$|^[#.]') { continue }
-        $enProyecto = $false
-        for ($a = Split-Path $v -Parent; $a; $a = Split-Path $a -Parent) {
-            foreach ($m in 'package.json', 'Cargo.toml', 'composer.json', 'pubspec.yaml', 'go.mod', 'pom.xml', 'build.gradle', 'project.godot', 'requirements.txt', 'pyproject.toml', 'Makefile', 'CMakeLists.txt', '.git') {
-                if (Test-Path -LiteralPath (Join-Path $a $m)) { $enProyecto = $true; break }
-            }
-            if ($enProyecto -or $a -eq $env:USERPROFILE) { break }
-        }
-        if ($enProyecto) { continue }
         $info = Get-Item -LiteralPath $v -Force -ErrorAction SilentlyContinue
         if (-not $info -or ($ahora - $info.LastWriteTime).TotalDays -lt $DiasVacias) { continue }
+        $enProyecto = $false
+        for ($a = Split-Path $v -Parent; $a; $a = Split-Path $a -Parent) {
+            if (-not $esProyecto.ContainsKey($a)) {   # cada carpeta se mira una sola vez
+                $es = $false
+                foreach ($m in 'package.json', 'Cargo.toml', 'composer.json', 'pubspec.yaml', 'go.mod', 'pom.xml', 'build.gradle', 'project.godot', 'requirements.txt', 'pyproject.toml', 'Makefile', 'CMakeLists.txt', '.git') {
+                    if ([IO.File]::Exists("$a\$m") -or [IO.Directory]::Exists("$a\$m")) { $es = $true; break }
+                }
+                $esProyecto[$a] = $es
+            }
+            if ($esProyecto[$a]) { $enProyecto = $true; break }
+            if ($a -eq $env:USERPROFILE) { break }
+        }
+        if ($enProyecto) { continue }
+        if ($lista.Count -ge 400) { break }
         $e = New-Elemento $v 0 $true '' $Programas
         if ($e -and $e.Borrable -and $e.Tipo -eq 'Carpeta') {
             $e.Consejo = 'Carpeta vacía (sin ningún archivo): se puede borrar sin perder nada'
@@ -470,8 +513,7 @@ function Get-Sobrantes {
             if ($coincide) { continue }
             # Una carpeta con algun archivo cambiado hace poco esta en uso, aunque la carpeta en si no cambie.
             $limite = $ahora.AddDays(-$DiasSobrantes)
-            $reciente = Get-ChildItem -LiteralPath $c.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $limite } | Select-Object -First 1
-            if ($reciente) { continue }
+            if ([OpcDisco]::HayRecientes($c.FullName, $limite)) { continue }
             $e = New-Elemento $c.FullName $bytes $true $c.Name $Programas
             if ($e -and $e.Borrable) {
                 $e.Consejo = "Posible sobrante: ningún programa instalado se llama así. Sin cambios hace $dias días. Si dudas, envíalo a la papelera"

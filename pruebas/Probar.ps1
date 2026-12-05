@@ -112,6 +112,24 @@ try {
     Assert ($rm.Borrados -eq 1 -and -not (Test-Path "$sb\vacia")) 'borra una carpeta vacia'
     Assert (@([OpcDisco]::Vacias()) -notcontains "$sb\vacia") 'actualiza la lista de vacias tras borrar'
 
+    # Regresion (auditoria): una carpeta intermedia que es un enlace no debe permitir borrar fuera de ella
+    $real = Join-Path $base 'destinoReal'; $zona = Join-Path $base 'zonaEnlace'
+    New-Item -ItemType Directory -Force "$real\sub", $zona | Out-Null
+    'importante' | Set-Content "$real\sub\a.txt"
+    New-Item -ItemType Junction -Path "$zona\enlace" -Target $real | Out-Null
+    Assert ((Get-MotivoProteccion "$zona\enlace\sub\a.txt") -like 'La ruta pasa por un enlace*') 'detecta un enlace en una carpeta intermedia'
+    $rm = Remove-Elementos @("$zona\enlace\sub\a.txt") $true
+    Assert ($rm.Borrados -eq 0 -and (Test-Path "$real\sub\a.txt")) 'no borra a traves de un enlace intermedio (definitivo)'
+    $rm = Remove-Elementos @("$zona\enlace\sub") $false
+    Assert ($rm.Borrados -eq 0 -and (Test-Path "$real\sub\a.txt")) 'no envia a la papelera a traves de un enlace intermedio'
+    Assert ((Get-MotivoProteccion "$zona\enlace") -eq $null) 'el propio enlace si se puede quitar (solo el enlace)'
+    foreach ($mala in 'relativa\a.txt', "$zona\*.txt", "$zona\a.txt:flujo", '\\?\C:\x\a.txt', '\\servidor\recurso\a.txt') {
+        Assert ((Get-MotivoProteccion $mala) -eq 'Ruta no válida') "rechaza la ruta no valida: $mala"
+    }
+    $corto = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ProgramFiles).ShortPath
+    Assert ((Get-MotivoProteccion "$corto\Algo\x.dll") -ne $null) 'protege Program Files escrito con nombre corto 8.3'
+    $ajeno = [pscustomobject]@{ Contenido = "$base\origen\`$Rtrampa.txt"; Ficha = 'x'; Nombre = 'x'; Bytes = 0 }
+    Assert (-not (Test-ElementoPapelera $ajeno)) 'la papelera no acepta rutas que solo parecen de papelera'
     $od = Join-Path $base 'OneDrive\carpeta'
     New-Item -ItemType Directory -Force $od | Out-Null
     'x' | Set-Content "$od\a.zip"
@@ -120,6 +138,7 @@ try {
 
     # Papelera: primero con una de mentira (formatos de Windows 7 y 10), luego con un archivo propio en la real
     $bin = Join-Path $base 'opc_prueba_bin'; New-Item -ItemType Directory $bin | Out-Null
+    & (Get-Module Motor) { param($b) $script:PapeleraPrueba = $b } $bin
     foreach ($ver in 1, 2) {
         $orig = "$base\origen\archivo$ver.txt"
         "dato$ver" | Set-Content "$bin\`$Rdemo$ver.txt"
