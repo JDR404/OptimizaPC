@@ -1,5 +1,7 @@
 # OptimizaPC
 
+Version de escritorio para Windows 10/11, escrita en PowerShell con interfaz de ventanas (Windows Forms). Sin dependencias ni instalacion; no envia datos a ningun servidor.
+
 Herramienta para Windows 10/11 que mide el rendimiento, limpia, optimiza y desinstala.
 No necesita instalar nada: usa PowerShell y las ventanas de Windows.
 
@@ -63,3 +65,16 @@ y algun antivirus podria bloquearlo.
 - `pruebas\Simular.ps1` imita equipos distintos: WMI danado, usuario nuevo, Windows de 32 bits, otra unidad y carpeta de solo lectura.
 - `pruebas\ProbarEnSandbox.ps1` lo abre en un Windows limpio y desechable (necesita virtualizacion activada).
 - `.github\workflows\probar.yml` ejecuta a mano las pruebas en Windows Server 2022 y 2025 (pestana Actions). Aun no se ha podido ejecutar: GitHub lo rechaza por un problema de facturacion de la cuenta.
+## Estructura del proyecto
+
+| Ruta | Contenido |
+|---|---|
+| `OptimizaPC.ps1` | Programa principal: ventana y pestanas |
+| `modulos/` | `Motor.psm1` (mediciones, limpieza y optimizacion), `Disco.ps1`, `Papelera.ps1`, `Restauracion.ps1` y `Dialogos.ps1` |
+| `empaquetar/` | `Construir.ps1` y `Lanzador.cs`: generan el ejecutable de un solo archivo en `dist\` |
+| `pruebas/` | Pruebas automaticas, simulacion de equipos distintos y prueba en Windows Sandbox |
+| `Iniciar.bat` | Lanzador de doble clic |
+
+## Licencia
+
+Repositorio publico para consulta; todos los derechos reservados (sin licencia de uso o redistribucion del codigo).
