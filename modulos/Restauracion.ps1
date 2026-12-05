@@ -24,6 +24,30 @@ function Add-PuntoRegistrado($Fecha, [string]$Descripcion, $Numero) {
     } catch { }
 }
 
+# Espacio que Windows reserva para los puntos. Si es muy pequeno, borra los puntos mas antiguos
+# (a veces el mismo que se acaba de crear). Hace falta administrador.
+function Get-EspacioProteccion {
+    if (-not (Test-Admin)) { return }
+    try {
+        $letra = $env:SystemDrive
+        $vol = Get-CimInstance Win32_Volume -Filter "DriveLetter='$letra'" -ErrorAction Stop
+        $alm = Get-CimInstance Win32_ShadowStorage -ErrorAction Stop | Where-Object { $_.Volume.DeviceID -eq $vol.DeviceID } | Select-Object -First 1
+        if (-not $alm) { return [pscustomobject]@{ Reservado = $false; Maximo = 0; Usado = 0; Disco = [int64]$vol.Capacity; Bajo = $true } }
+        $max = if ($alm.MaxSpace -lt 0 -or $alm.MaxSpace -gt $vol.Capacity) { [int64]$vol.Capacity } else { [int64]$alm.MaxSpace }
+        [pscustomobject]@{ Reservado = $true; Maximo = $max; Usado = [int64]$alm.UsedSpace; Disco = [int64]$vol.Capacity; Bajo = ($max -lt ($vol.Capacity * 0.04)) }
+    } catch { }
+}
+
+function Set-EspacioProteccion([int]$Porcentaje = 5) {
+    if (-not (Test-Admin)) { throw 'Cambiar el espacio reservado requiere ejecutar como administrador.' }
+    $e = Get-EspacioProteccion
+    if (-not $e) { throw 'No se pudo leer el espacio reservado.' }
+    $mb = [int64]([math]::Floor($e.Disco * $Porcentaje / 100 / 1MB))
+    $salida = & vssadmin resize shadowstorage "/for=$env:SystemDrive" "/on=$env:SystemDrive" "/maxsize=${mb}MB" 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Windows no aceptó el cambio: $($salida.Trim())" }
+    "Espacio reservado para los puntos: $([math]::Round($mb / 1024, 1)) GB ($Porcentaje % del disco)."
+}
+
 function Get-PuntosRestauracion {
     if (-not (Test-Admin)) { return }
     Get-ComputerRestorePoint -ErrorAction SilentlyContinue | ForEach-Object {
@@ -36,7 +60,7 @@ function Get-InfoRestauracion {
     $admin = Test-Admin
     $reales = @(Get-PuntosRestauracion)
     $registrados = @(Get-PuntosRegistrados | Sort-Object Fecha -Descending)
-    [pscustomobject]@{ Admin = $admin; Estado = Get-EstadoProteccion; Puntos = $(if ($admin) { $reales } else { $registrados }); Registrados = $registrados.Count }
+    [pscustomobject]@{ Admin = $admin; Estado = Get-EstadoProteccion; Puntos = $(if ($admin) { $reales } else { $registrados }); Registrados = $registrados.Count; Espacio = Get-EspacioProteccion }
 }
 
 # Activa la proteccion del disco de Windows (cambia un ajuste del sistema).

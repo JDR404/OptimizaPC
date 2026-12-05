@@ -250,6 +250,7 @@ Import-Module $modulo -Force -DisableNameChecking
             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
               <Button x:Name="BtnCrearPunto" Content="Crear punto de restauración"/>
               <Button x:Name="BtnProteger" Content="Activar protección" Visibility="Collapsed"/>
+              <Button x:Name="BtnEspacio" Content="Ampliar espacio reservado" Visibility="Collapsed"/>
               <Button x:Name="BtnRestaurarWin" Content="Restaurar el sistema..."/>
               <Button x:Name="BtnPuntos" Content="Actualizar"/>
             </StackPanel>
@@ -688,23 +689,41 @@ function Update-Restauracion {
         $i = $res[0]
         $ui.GridPuntos.ItemsSource = @($i.Puntos)
         $ui.BtnProteger.Visibility = if ($i.Admin -and $i.Estado -eq 'Desactivada') { 'Visible' } else { 'Collapsed' }
+        $script:EspacioPuntos = $i.Espacio
+        $ui.BtnEspacio.Visibility = if ($i.Admin -and $i.Espacio -and $i.Espacio.Bajo) { 'Visible' } else { 'Collapsed' }
         $ui.BtnCrearPunto.IsEnabled = $i.Estado -ne 'Bloqueada'
         $ui.TxtProteccion.Text = if ($i.Estado -eq 'Bloqueada') { 'Una política de este equipo tiene bloqueada la restauración del sistema.' }
             elseif (-not $i.Admin) { "Protección del sistema: $($i.Estado.ToLower()). Sin administrador solo se ve el registro de los puntos creados con esta app ($(@($i.Puntos).Count)); Windows únicamente deja listar todos los puntos a un administrador." }
             elseif ($i.Estado -eq 'Desactivada') { 'La protección del sistema está desactivada: actívala para poder crear puntos.' }
-            else { "Protección activada. $(Format-Cantidad @($i.Puntos).Count 'punto guardado' 'puntos guardados')." }
+            else {
+                $t = "Protección activada. $(Format-Cantidad @($i.Puntos).Count 'punto guardado' 'puntos guardados')."
+                if ($i.Espacio) { $t += " Espacio reservado: $(Format-Tamano $i.Espacio.Maximo) de $(Format-Tamano $i.Espacio.Disco)." }
+                if ($i.Espacio -and $i.Espacio.Bajo) { $t += ' Es muy poco: Windows borra los puntos antiguos (incluso el recién creado). Pulsa Ampliar espacio reservado.' }
+                $t
+            }
     }
 }
 $ui.BtnPuntos.Add_Click({ Update-Restauracion })
 $ui.BtnCrearPunto.Add_Click({
     if (-not (Test-Admin)) { Show-Aviso "Para crear un punto de restauración, pulsa 'Reiniciar como administrador' (arriba a la derecha)." 'Se necesita administrador'; return }
     if ((Get-EstadoProteccion) -eq 'Desactivada') { Show-Aviso 'Primero pulsa Activar protección.' 'Protección desactivada'; return }
+    $esp = Get-EspacioProteccion
+    if ($esp -and $esp.Bajo) {
+        if (Confirm-Accion -Titulo '¿Ampliar el espacio de los puntos?' -Mensaje "Windows solo reserva $(Format-Tamano $esp.Maximo) y borra los puntos para no pasarse. Se ampliará al 5 % del disco ($(Format-Tamano ([int64]($esp.Disco * 0.05)))). Es un tope: solo se usa lo que haga falta." -Boton 'Ampliar') {
+            try { Set-EspacioProteccion 5 | Out-Null } catch { Show-Aviso $_.Exception.Message 'No se pudo ampliar'; return }
+        }
+    }
     if (-not (Confirm-Accion -Titulo '¿Crear un punto de restauración?' -Mensaje 'Puede tardar un par de minutos.' -Boton 'Crear punto')) { return }
     Start-Tarea 'Creando el punto de restauración...' { New-PuntoRestauracion } @() {
         param($res)
         Show-Aviso $res[0].Mensaje $(if ($res[0].Creado) { 'Punto creado' } else { 'No se creó' })
         Update-Restauracion
     }
+})
+$ui.BtnEspacio.Add_Click({
+    $esp = $script:EspacioPuntos
+    if (-not (Confirm-Accion -Titulo '¿Ampliar el espacio de los puntos?' -Mensaje "Ahora Windows reserva $(Format-Tamano $esp.Maximo) y borra los puntos antiguos para no pasarse. Se ampliará al 5 % del disco ($(Format-Tamano ([int64]($esp.Disco * 0.05)))). Es un tope: solo se usa lo que haga falta." -Boton 'Ampliar')) { return }
+    Start-Tarea 'Ampliando el espacio reservado...' { Set-EspacioProteccion 5 } @() { param($res) Show-Aviso $res[0] 'Listo'; Update-Restauracion }
 })
 $ui.BtnProteger.Add_Click({
     if (-not (Confirm-Accion -Titulo '¿Activar la protección del sistema?' -Mensaje "Se activa en el disco $env:SystemDrive. Windows reservará parte del disco para guardar los puntos." -Boton 'Activar')) { return }
