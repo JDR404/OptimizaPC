@@ -28,7 +28,7 @@ y algun antivirus podria bloquearlo.
 | Limpieza | Temporales, cache de navegadores, volcados, informes de error, sombreadores, Windows Update y papelera |
 | Espacio en disco | Mide todo el disco, muestra sugerencias, carpetas por tamano y archivos de mas de 200 MB. Se elige que eliminar: los archivos van a la papelera o se borran, y los programas y juegos se desinstalan desde ahi mismo |
 | Papelera | Ver lo eliminado, restaurarlo, eliminar solo lo marcado o vaciarla |
-| Restauracion | Crea puntos de restauracion de Windows, activa la proteccion y abre el asistente para restaurar (como administrador). No son copia de archivos personales |
+| Restauracion | Crea puntos de restauracion de Windows, activa la proteccion y abre el asistente para restaurar (como administrador). No son copia de archivos personales. Windows los guarda en una carpeta protegida y solo un administrador puede listarlos: sin administrador la pestana muestra el registro de los puntos creados con la app (`%LOCALAPPDATA%\OptimizaPC\puntos.json`) |
 | Optimizar | Programas de inicio, plan de energia, cache DNS, optimizacion de discos, SFC y DISM |
 | Desinstalar | Programas clasicos y apps de la Tienda, con buscador |
 

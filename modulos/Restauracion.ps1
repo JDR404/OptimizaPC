@@ -8,6 +8,22 @@ function Get-EstadoProteccion {
     if ($clave.RPSessionInterval -ge 1) { 'Activada' } else { 'Desactivada' }
 }
 
+# Windows guarda los puntos en 'System Volume Information' (protegida) y solo un administrador puede
+# listarlos. Por eso la app apunta cada punto que crea en su propio registro, visible sin administrador.
+$script:RegistroPuntos = Join-Path "$env:LOCALAPPDATA" 'OptimizaPC\puntos.json'
+
+function Get-PuntosRegistrados {
+    try { if (Test-Path $script:RegistroPuntos) { $j = Get-Content $script:RegistroPuntos -Raw -Encoding UTF8 | ConvertFrom-Json; if ($j.PSObject.Properties['value']) { $j = $j.value }; @($j) } } catch { }
+}
+
+function Add-PuntoRegistrado($Fecha, [string]$Descripcion, $Numero) {
+    try {
+        $lista = @(Get-PuntosRegistrados) + [pscustomobject]@{ Fecha = $Fecha; Descripcion = $Descripcion; Numero = $Numero }
+        New-Item -ItemType Directory -Force (Split-Path $script:RegistroPuntos) | Out-Null
+        ConvertTo-Json -InputObject ([object[]]$lista) | Set-Content $script:RegistroPuntos -Encoding UTF8
+    } catch { }
+}
+
 function Get-PuntosRestauracion {
     if (-not (Test-Admin)) { return }
     Get-ComputerRestorePoint -ErrorAction SilentlyContinue | ForEach-Object {
@@ -17,7 +33,10 @@ function Get-PuntosRestauracion {
 }
 
 function Get-InfoRestauracion {
-    [pscustomobject]@{ Admin = Test-Admin; Estado = Get-EstadoProteccion; Puntos = @(Get-PuntosRestauracion) }
+    $admin = Test-Admin
+    $reales = @(Get-PuntosRestauracion)
+    $registrados = @(Get-PuntosRegistrados | Sort-Object Fecha -Descending)
+    [pscustomobject]@{ Admin = $admin; Estado = Get-EstadoProteccion; Puntos = $(if ($admin) { $reales } else { $registrados }); Registrados = $registrados.Count }
 }
 
 # Activa la proteccion del disco de Windows (cambia un ajuste del sistema).
@@ -36,6 +55,7 @@ function New-PuntoRestauracion([string]$Descripcion) {
     $ahora = @(Get-PuntosRestauracion) | Select-Object -First 1
     # Windows no avisa con error cuando no lo crea: se comprueba que haya uno nuevo.
     if ($ahora -and (-not $antes -or $ahora.Numero -gt $antes.Numero)) {
+        Add-PuntoRegistrado $ahora.Fecha $ahora.Descripcion $ahora.Numero
         return [pscustomobject]@{ Creado = $true; Mensaje = "Punto creado: $($ahora.Descripcion) ($($ahora.Fecha))" }
     }
     $motivo = if ($antes) { "Windows solo crea uno cada 24 horas y ya existe uno del $($antes.Fecha)." } else { "$aviso" }

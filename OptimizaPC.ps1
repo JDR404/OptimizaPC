@@ -690,7 +690,7 @@ function Update-Restauracion {
         $ui.BtnProteger.Visibility = if ($i.Admin -and $i.Estado -eq 'Desactivada') { 'Visible' } else { 'Collapsed' }
         $ui.BtnCrearPunto.IsEnabled = $i.Estado -ne 'Bloqueada'
         $ui.TxtProteccion.Text = if ($i.Estado -eq 'Bloqueada') { 'Una política de este equipo tiene bloqueada la restauración del sistema.' }
-            elseif (-not $i.Admin) { "Protección del sistema: $($i.Estado.ToLower()). Para ver o crear puntos, usa 'Reiniciar como administrador'." }
+            elseif (-not $i.Admin) { "Protección del sistema: $($i.Estado.ToLower()). Sin administrador solo se ve el registro de los puntos creados con esta app ($(@($i.Puntos).Count)); Windows únicamente deja listar todos los puntos a un administrador." }
             elseif ($i.Estado -eq 'Desactivada') { 'La protección del sistema está desactivada: actívala para poder crear puntos.' }
             else { "Protección activada. $(Format-Cantidad @($i.Puntos).Count 'punto guardado' 'puntos guardados')." }
     }
