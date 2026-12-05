@@ -94,7 +94,7 @@ try {
     (Get-Item "$datos\EnUsoAbc").LastWriteTime = (Get-Date).AddDays(-60)
     [void](Invoke-AnalisisDisco $sb)
     $fp = @([pscustomobject]@{ Nombre = 'Juego Instalado Pro'; Editor = 'Otro'; Carpeta = '' })
-    $so = @(Get-Sobrantes -Programas $fp -Raices @($datos) -ExcluirVacias 'zzz_nada')
+    $so = @(Get-Sobrantes -Programas $fp -Raices @($datos) -ExcluirVacias 'zzz_nada' -ExcluirSistema @())
     $rutas = @($so.Ruta)
     Assert ($rutas -contains "$sb\vacia") 'detecta una carpeta vacia (con subcarpetas vacias)'
     Assert ($rutas -notcontains "$sb\vacia\sub") 'solo ofrece la carpeta vacia de mas arriba'
@@ -218,6 +218,9 @@ try {
     [void](Set-Inicio @($e) $true)
     Assert ((Get-ItemProperty $clave).Demo[0] -eq 2) 'reactiva un inicio'
     Remove-Item $clave -Recurse
+} catch {
+    # Una excepcion a mitad de las pruebas no puede terminar en "0 fallos": cuenta como fallo.
+    Assert $false "excepcion inesperada: $($_.Exception.Message) (linea $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
     # Lo que las pruebas mandaron a la papelera tambien se quita (solo lo salido de esta carpeta).
     [void](Remove-DePapelera @(Get-Papelera | Where-Object { $_.Origen.StartsWith("$base\", [StringComparison]::OrdinalIgnoreCase) }))

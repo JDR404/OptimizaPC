@@ -66,10 +66,19 @@ public static class OpcDisco {
     }
 
     // Carpetas sin ningun archivo dentro (solo subcarpetas vacias). Se devuelve la de mas arriba de cada rama.
-    public static string[] Vacias() {
+    public static string[] Vacias() { return Vacias(new string[0]); }
+
+    // $excluir: carpetas (Windows, Program Files...) cuyo contenido ni se considera.
+    public static string[] Vacias(string[] excluir) {
         var salida = new List<string>();
         lock (carpetas) foreach (var p in cuenta) {
             if (p.Value != 0) continue;
+            bool fuera = false;
+            foreach (var e in excluir) {
+                string b = e.TrimEnd('\\');
+                if (p.Key.Equals(b, StringComparison.OrdinalIgnoreCase) || p.Key.StartsWith(b + "\\", StringComparison.OrdinalIgnoreCase)) { fuera = true; break; }
+            }
+            if (fuera) continue;
             string padre = Path.GetDirectoryName(p.Key);
             int n;
             if (padre != null && cuenta.TryGetValue(padre.TrimEnd('\\'), out n) && n == 0) continue;
@@ -461,7 +470,7 @@ function Get-Sugerencias {
 # Los sobrantes son una suposicion (ningun programa instalado se llama parecido): por eso van a la papelera.
 function Get-Sobrantes {
     param($Programas = $null, [string[]]$Raices = @("$env:LOCALAPPDATA", "$env:APPDATA", "$env:USERPROFILE\AppData\LocalLow"),
-        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
+        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string[]]$ExcluirSistema = $null, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
     Initialize-Disco
     if ($null -eq $Programas) { $Programas = @(Get-ProgramasClasicos) }
     $limpia = { param($t) ($t -replace '[^\p{L}\p{N}]', '').ToLowerInvariant() }
@@ -472,7 +481,10 @@ function Get-Sobrantes {
 
     # 1) Carpetas sin ningun archivo
     $raizSistema = $env:SystemDrive
-    foreach ($v in [OpcDisco]::Vacias()) {
+    $sistema = if ($null -ne $ExcluirSistema) { $ExcluirSistema } else {
+        @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, "$raizSistema\`$Recycle.Bin",
+          "$raizSistema\System Volume Information", "$raizSistema\Recovery", $env:APPDATA, $env:LOCALAPPDATA) | Where-Object { $_ } }
+    foreach ($v in [OpcDisco]::Vacias([string[]]@($sistema))) {
         if ($v -match $ExcluirVacias -or $vistas[$v]) { continue }
         if ([IO.Path]::GetDirectoryName($v) -eq "$raizSistema\" -or [IO.Path]::GetDirectoryName($v) -eq $raizSistema) {
             if ((Split-Path $v -Leaf) -match '^(PerfLogs|inetpub|Intel|Config\.Msi|MSOCache|OneDriveTemp|Windows\.old|Documents and Settings)$') { continue }

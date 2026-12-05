@@ -8,8 +8,12 @@
 | 4 | **No dejar atajos de prueba en producción.** | `\opc_prueba_` aceptado por `Test-ElementoPapelera`. | Variable de módulo fijada solo por las pruebas. |
 | 5 | **Los datos reales rompen las heurísticas "razonables".** | La primera versión ofrecía 400 carpetas vacías, casi todas estructura de proyectos; y `pnpm`, `BattlEye`… como "sobrantes". | Medir sobre el disco real **en solo lectura** antes de dar una función por buena. |
 | 6 | **Hipótesis descartada también es resultado.** | Se sospechó de nombres 8.3; .NET los expande. | Se dejó una prueba de regresión, sin cambiar código. |
-| 7 | **`Get-ChildItem -Recurse` es demasiado lento para decisiones por carpeta.** | Un análisis tardó más de 10 min por usarlo dentro de un bucle de ~120 carpetas. | Sustituido por enumeración en C# con salida anticipada. |
+| 7 | **Comprobar "¿hay archivos recientes?" por carpeta se hace mejor en C#.** | `Get-ChildItem -Recurse` por carpeta candidata es lento en PowerShell 5.1. (La causa principal del tiempo total fue otra: ver lección 10.) | Sustituido por `OpcDisco.HayRecientes`, con salida anticipada. No se midió por separado el beneficio exacto. |
 | 8 | **Las pruebas de PowerShell con rutas pasadas por la línea de Python/Bash se corrompen** (`\v`, `\r`, `\a` convertidos en control). | Fallo de escapes al generar código con scripts. | Editar los archivos con la herramienta de edición directa y comprobar el resultado. |
+
+| 9 | **Un arnés de pruebas puede decir "0 fallos" cuando algo se rompió.** | `Probar.ps1` usaba `try/finally` sin `catch`: una excepción a mitad cortaba el resto y se imprimía "Fallos: 0". Se vio al introducir un error a propósito sin querer. | Añadido `catch` que cuenta la excepción como fallo. Regla: toda prueba de este proyecto debe poder fallar de forma visible. |
+| 10 | **Medir antes de optimizar, y medir bien.** | La función tardaba minutos; no era el recorrido por archivos sino que `Vacias()` devolvía **81 371** candidatas filtradas una a una en PowerShell. Dos mediciones iniciales fueron inútiles por tragarme su propia salida (`[void]`). | Filtro de rutas del sistema en C#; mediciones registradas a archivo con hora. |
+| 11 | **Una lista vacía de PowerShell es `$null` al salir de un `if`.** | `[string[]]$x` con `$x = if (...) { @() }` pasó `null` a C#. | `[string[]]@($x)`. |
 
 ## Prácticas a evitar
 - Borrar a partir de una ruta mostrada sin revalidar ancestros, tipo y existencia.
