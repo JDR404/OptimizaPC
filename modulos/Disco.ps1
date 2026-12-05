@@ -10,15 +10,16 @@ public static class OpcDisco {
     const long Grande = 200L << 20;
     static Dictionary<string,long> carpetas = new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
     static Dictionary<string,long> grandes = new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
+    static Dictionary<string,int> cuenta = new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
     public static volatile int Contados;
     public static volatile bool Cancelar;
     public static string Raiz = "";
     public static int SinAcceso;
 
     public static bool Analizar(string raiz) {
-        lock (carpetas) { carpetas.Clear(); grandes.Clear(); }
+        lock (carpetas) { carpetas.Clear(); grandes.Clear(); cuenta.Clear(); }
         Contados = 0; SinAcceso = 0; Cancelar = false; Raiz = "";
-        Sumar(new DirectoryInfo(raiz));
+        int n0; Sumar(new DirectoryInfo(raiz), out n0);
         if (Cancelar) return false;
         Raiz = raiz;
         return true;
@@ -32,17 +33,21 @@ public static class OpcDisco {
         return (d.Attributes & FileAttributes.ReparsePoint) == 0 || d.FullName.IndexOf("\\OneDrive", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
-    static long Sumar(DirectoryInfo d) {
+    static long Sumar(DirectoryInfo d, out int archivos) {
+        archivos = 0;
         if (Cancelar) return 0;
         long total = 0;
         FileSystemInfo[] hijos;
-        try { hijos = d.GetFileSystemInfos(); } catch { SinAcceso++; return 0; }
+        try { hijos = d.GetFileSystemInfos(); } catch { SinAcceso++; archivos = 1; return 0; }
         foreach (var h in hijos) {
             try {
                 var sub = h as DirectoryInfo;
-                if (sub != null) { if (Seguir(sub)) total += Sumar(sub); }
+                if (sub != null) {
+                    if (Seguir(sub)) { int k; total += Sumar(sub, out k); archivos += k; }
+                    else archivos++;   // un enlace cuenta como contenido: nunca se ofrece como vacia
+                }
                 else {
-                    Contados++;
+                    Contados++; archivos++;
                     if (SoloNube(h.Attributes)) continue;
                     long t = ((FileInfo)h).Length;
                     total += t;
@@ -50,13 +55,27 @@ public static class OpcDisco {
                 }
             } catch { }
         }
-        lock (carpetas) carpetas[d.FullName.TrimEnd('\\')] = total;
+        if (Cancelar) archivos = 1;   // medida a medias: no fiable
+        lock (carpetas) { carpetas[d.FullName.TrimEnd('\\')] = total; cuenta[d.FullName.TrimEnd('\\')] = archivos; }
         return total;
     }
 
     public static long Tamano(string ruta) {
         long t;
         lock (carpetas) return carpetas.TryGetValue(ruta.TrimEnd('\\'), out t) ? t : -1;
+    }
+
+    // Carpetas sin ningun archivo dentro (solo subcarpetas vacias). Se devuelve la de mas arriba de cada rama.
+    public static string[] Vacias() {
+        var salida = new List<string>();
+        lock (carpetas) foreach (var p in cuenta) {
+            if (p.Value != 0) continue;
+            string padre = Path.GetDirectoryName(p.Key);
+            int n;
+            if (padre != null && cuenta.TryGetValue(padre.TrimEnd('\\'), out n) && n == 0) continue;
+            salida.Add(p.Key);
+        }
+        return salida.ToArray();
     }
 
     public static string[] Buscar(string nombre, long minimo) {
@@ -80,6 +99,10 @@ public static class OpcDisco {
         ruta = ruta.TrimEnd('\\');
         string dentro = ruta + "\\";
         lock (carpetas) {
+            var fueraC = new List<string>();
+            foreach (var k in cuenta.Keys)
+                if (k.Equals(ruta, StringComparison.OrdinalIgnoreCase) || k.StartsWith(dentro, StringComparison.OrdinalIgnoreCase)) fueraC.Add(k);
+            foreach (var k in fueraC) cuenta.Remove(k);
             foreach (var mapa in new[] { carpetas, grandes }) {
                 var fuera = new List<string>();
                 foreach (var k in mapa.Keys)
@@ -100,7 +123,7 @@ public static class OpcDisco {
         Quitar(ruta, antes);
         if (!Directory.Exists(ruta)) return;
         Cancelar = false;
-        long ahora = Sumar(new DirectoryInfo(ruta));
+        int kk; long ahora = Sumar(new DirectoryInfo(ruta), out kk);
         lock (carpetas)
             for (var p = Path.GetDirectoryName(ruta.TrimEnd('\\')); p != null; p = Path.GetDirectoryName(p)) {
                 string k = p.TrimEnd('\\');
@@ -380,6 +403,83 @@ function Get-Sugerencias {
         Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue | ForEach-Object { & $carpeta $_.FullName 1GB '' }
     }
     @($lista.ToArray() | Sort-Object Bytes -Descending)
+}
+
+# Carpetas vacias y datos de programas que ya no estan instalados. Nada viene marcado.
+# Los sobrantes son una suposicion (ningun programa instalado se llama parecido): por eso van a la papelera.
+function Get-Sobrantes {
+    param($Programas = $null, [string[]]$Raices = @("$env:LOCALAPPDATA", "$env:APPDATA", "$env:USERPROFILE\AppData\LocalLow"),
+        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
+    Initialize-Disco
+    if ($null -eq $Programas) { $Programas = @(Get-ProgramasClasicos) }
+    $limpia = { param($t) ($t -replace '[^\p{L}\p{N}]', '').ToLowerInvariant() }
+    $lista = New-Object System.Collections.Generic.List[object]
+    $vistas = @{}
+    $ahora = Get-Date
+
+    # 1) Carpetas sin ningun archivo
+    $raizSistema = $env:SystemDrive
+    foreach ($v in [OpcDisco]::Vacias()) {
+        if ($v -match $ExcluirVacias -or $vistas[$v]) { continue }
+        if ([IO.Path]::GetDirectoryName($v) -eq "$raizSistema\" -or [IO.Path]::GetDirectoryName($v) -eq $raizSistema) {
+            if ((Split-Path $v -Leaf) -match '^(PerfLogs|inetpub|Intel|Config\.Msi|MSOCache|OneDriveTemp|Windows\.old|Documents and Settings)$') { continue }
+        }
+        if ((Split-Path $v -Leaf) -match '^\$') { continue }
+        # Estructura que un programa o proyecto suele esperar encontrar: no se ofrece aunque este vacia.
+        if ((Split-Path $v -Leaf) -match '^(tmp|temp|data|logs?|cache|backup|migrations|media|renders?|output|assets|tests?|unit|lib|bin|plugins?|modules?|public|storage|uploads|docs?|src|config|resources?|specs?|examples?|incremental)$|^[#.]') { continue }
+        $enProyecto = $false
+        for ($a = Split-Path $v -Parent; $a; $a = Split-Path $a -Parent) {
+            foreach ($m in 'package.json', 'Cargo.toml', 'composer.json', 'pubspec.yaml', 'go.mod', 'pom.xml', 'build.gradle', 'project.godot', 'requirements.txt', 'pyproject.toml', 'Makefile', 'CMakeLists.txt', '.git') {
+                if (Test-Path -LiteralPath (Join-Path $a $m)) { $enProyecto = $true; break }
+            }
+            if ($enProyecto -or $a -eq $env:USERPROFILE) { break }
+        }
+        if ($enProyecto) { continue }
+        $info = Get-Item -LiteralPath $v -Force -ErrorAction SilentlyContinue
+        if (-not $info -or ($ahora - $info.LastWriteTime).TotalDays -lt $DiasVacias) { continue }
+        $e = New-Elemento $v 0 $true '' $Programas
+        if ($e -and $e.Borrable -and $e.Tipo -eq 'Carpeta') {
+            $e.Consejo = 'Carpeta vacía (sin ningún archivo): se puede borrar sin perder nada'
+            $vistas[$v] = $true; $lista.Add($e)
+        }
+    }
+    $vacias = @($lista.ToArray() | Sort-Object Ruta | Select-Object -First 400)
+
+    # 2) Datos de programas que ya no estan: ningun programa instalado, en ejecucion o del menu Inicio se parece
+    $claves = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($p in $Programas) { foreach ($t in $p.Nombre, $p.Editor, $(if ($p.Carpeta) { Split-Path $p.Carpeta -Leaf })) { $k = & $limpia $t; if ($k.Length -ge 3) { [void]$claves.Add($k) } } }
+    foreach ($p in Get-Process -ErrorAction SilentlyContinue) { $k = & $limpia $p.ProcessName; if ($k.Length -ge 3) { [void]$claves.Add($k) } }
+    foreach ($m in "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs") {
+        Get-ChildItem -LiteralPath $m -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { $k = & $limpia $_.BaseName; if ($k.Length -ge 3) { [void]$claves.Add($k) } }
+    }
+    try { foreach ($a in Get-AppxPackage -ErrorAction Stop) { $k = & $limpia ($a.Name -replace '^.*\.', ''); if ($k.Length -ge 4) { [void]$claves.Add($k) } } } catch { }
+    $sistema = '^(Microsoft.*|Packages|Temp.*|Programs|D3DSCache|CrashDumps|ConnectedDevices|PlaceholderTileLogoFolder|VirtualStore|History|Comms|Publishers|Apps|Low|NVIDIA.*|Intel.*|AMD.*|Package Cache|Windows.*|pip|NuGet|nuget|OptimizaPC|Claude.*|Anthropic.*|SquirrelTemp|pnpm|npm|yarn|go-build|pypa|dotslash|BattlEye|EasyAntiCheat.*|ConnectedDevices.*|Downloaded Installations|Discovery|\.dart.*|\.cargo|\.rustup|\.nuget|\.gradle|\.m2|\.docker|node-gyp|electron.*|CrashRpt|CEF|Programs|.*[Cc]ache.*|.*[Tt]emp)$'
+    $sobrantes = New-Object System.Collections.Generic.List[object]
+    foreach ($raiz in $Raices) {
+        if (-not (Test-Path -LiteralPath $raiz)) { continue }
+        foreach ($c in Get-ChildItem -LiteralPath $raiz -Directory -Force -ErrorAction SilentlyContinue) {
+            if ($c.Name -match $sistema -or ($c.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            $dias = [int]($ahora - $c.LastWriteTime).TotalDays
+            if ($dias -lt $DiasSobrantes) { continue }
+            $bytes = [OpcDisco]::Tamano($c.FullName)
+            if ($bytes -lt 100KB) { continue }   # -1 = fuera del disco analizado
+            $n = (& $limpia $c.Name) -replace '(electron)?updater$', ''
+            if ($n.Length -lt 3) { continue }
+            $coincide = $false
+            foreach ($k in $claves) { if ($k.Contains($n) -or ($k.Length -ge 4 -and $n.Contains($k))) { $coincide = $true; break } }
+            if ($coincide) { continue }
+            # Una carpeta con algun archivo cambiado hace poco esta en uso, aunque la carpeta en si no cambie.
+            $limite = $ahora.AddDays(-$DiasSobrantes)
+            $reciente = Get-ChildItem -LiteralPath $c.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $limite } | Select-Object -First 1
+            if ($reciente) { continue }
+            $e = New-Elemento $c.FullName $bytes $true $c.Name $Programas
+            if ($e -and $e.Borrable) {
+                $e.Consejo = "Posible sobrante: ningún programa instalado se llama así. Sin cambios hace $dias días. Si dudas, envíalo a la papelera"
+                $sobrantes.Add($e)
+            }
+        }
+    }
+    @(@($sobrantes.ToArray() | Sort-Object Bytes -Descending) + $vacias)
 }
 
 # ---------------------------------------------------------------- Borrado

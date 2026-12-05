@@ -178,6 +178,7 @@ Import-Module $modulo -Force -DisableNameChecking
               <Button x:Name="BtnSugerencias" Content="Sugerencias" IsEnabled="False"/>
               <Button x:Name="BtnCarpetas" Content="Explorar carpetas" IsEnabled="False"/>
               <Button x:Name="BtnGrandes" Content="Archivos grandes" IsEnabled="False"/>
+              <Button x:Name="BtnSobrantes" Content="Carpetas sobrantes" IsEnabled="False"/>
               <Button x:Name="BtnSubir" Content="Subir un nivel" Visibility="Collapsed"/>
             </StackPanel>
             <TextBlock x:Name="TxtDisco" Margin="0,8,0,8" TextWrapping="Wrap" FontWeight="SemiBold"
@@ -503,15 +504,16 @@ function Set-Vista([string]$Vista, [string]$Carpeta) {
     $ui.GridDisco.ItemsSource = $null
     Start-Tarea 'Preparando la lista...' {
         param($v, $c)
-        if ($v -eq 'Sugerencias') { Get-Sugerencias } elseif ($v -eq 'Grandes') { Get-ArchivosGrandes } else { Get-ContenidoCarpeta $c }
+        if ($v -eq 'Sugerencias') { Get-Sugerencias } elseif ($v -eq 'Grandes') { Get-ArchivosGrandes } elseif ($v -eq 'Sobrantes') { Get-Sobrantes } else { Get-ContenidoCarpeta $c }
     } @($Vista, $script:Carpeta) {
         param($res)
         $ui.GridDisco.ItemsSource = @($res)
-        foreach ($b in 'BtnSugerencias', 'BtnCarpetas', 'BtnGrandes', 'BtnPapelera', 'BtnEliminar') { $ui[$b].IsEnabled = $true }
+        foreach ($b in 'BtnSugerencias', 'BtnCarpetas', 'BtnGrandes', 'BtnSobrantes', 'BtnPapelera', 'BtnEliminar') { $ui[$b].IsEnabled = $true }
         $libre = Format-Tamano (New-Object IO.DriveInfo ([OpcDisco]::Raiz)).AvailableFreeSpace
         $que = switch ($script:Vista) {
             'Sugerencias' { 'Lo que más suele llenar el disco. Revisa cada consejo y marca solo lo que no quieras.' }
             'Grandes' { 'Archivos de más de 200 MB.' }
+            'Sobrantes' { if (@($res).Count) { 'Carpetas vacías y datos de programas que parecen ya no estar instalados. Es una suposición: revisa cada una, mira su ruta y envíalas a la papelera.' } else { 'No se encontraron carpetas vacías ni datos sobrantes.' } }
             default { "$($script:Carpeta)  -  doble clic en una carpeta para entrar." }
         }
         $ui.TxtDisco.Text = "$($script:UltimoBorrado)  Libre: $libre.  $que".Trim()
@@ -529,6 +531,7 @@ $ui.BtnMedir.Add_Click({
 $ui.BtnCancelar.Add_Click({ [OpcDisco]::Cancelar = $true })
 $ui.BtnSugerencias.Add_Click({ Set-Vista 'Sugerencias' })
 $ui.BtnGrandes.Add_Click({ Set-Vista 'Grandes' })
+$ui.BtnSobrantes.Add_Click({ Set-Vista 'Sobrantes' })
 $ui.BtnCarpetas.Add_Click({ Set-Vista 'Carpetas' ([OpcDisco]::Raiz) })
 $ui.BtnSubir.Add_Click({
     $padre = [IO.Path]::GetDirectoryName($script:Carpeta)

@@ -77,6 +77,41 @@ try {
     Update-Medidas @("$lib\ConDesinstalador")
     Assert ([OpcDisco]::Tamano("$lib\ConDesinstalador") -eq 0 -and [OpcDisco]::Tamano($lib) -eq 3MB) 'vuelve a medir tras desinstalar'
 
+    # Carpetas vacias y sobrantes de programas
+    $sb = Join-Path $base 'sobrantes'
+    $datos = Join-Path $sb 'Local'
+    New-Item -ItemType Directory -Force "$sb\vacia\sub\mas", "$sb\conArchivo\sub", "$sb\reciente", "$datos\ProgramaViejoXyz", "$datos\JuegoInstalado", "$datos\Pequena" | Out-Null
+    'x' | Set-Content "$sb\conArchivo\sub\a.txt"
+    New-Item -ItemType Junction -Path "$sb\conEnlace" -Target $fuera | Out-Null
+    foreach ($n in "$datos\ProgramaViejoXyz\a.bin", "$datos\JuegoInstalado\b.bin") { $f = [IO.File]::Create($n); $f.SetLength(2MB); $f.Close() }
+    'x' | Set-Content "$datos\Pequena\a.txt"
+    foreach ($f in Get-ChildItem $datos -Recurse -File) { $f.LastWriteTime = (Get-Date).AddDays(-60) }
+    foreach ($d in Get-ChildItem $sb -Recurse -Directory -Force) { if ($d.Name -ne 'reciente') { $d.LastWriteTime = (Get-Date).AddDays(-60) } }
+    New-Item -ItemType Directory -Force "$sb\proyecto\carpetaVaciaXyz", "$sb\suelta\data" | Out-Null
+    '{}' | Set-Content "$sb\proyecto\package.json"
+    New-Item -ItemType Directory -Force "$datos\EnUsoAbc" | Out-Null
+    $f = [IO.File]::Create("$datos\EnUsoAbc\vivo.bin"); $f.SetLength(2MB); $f.Close()
+    (Get-Item "$datos\EnUsoAbc").LastWriteTime = (Get-Date).AddDays(-60)
+    [void](Invoke-AnalisisDisco $sb)
+    $fp = @([pscustomobject]@{ Nombre = 'Juego Instalado Pro'; Editor = 'Otro'; Carpeta = '' })
+    $so = @(Get-Sobrantes -Programas $fp -Raices @($datos) -ExcluirVacias 'zzz_nada')
+    $rutas = @($so.Ruta)
+    Assert ($rutas -contains "$sb\vacia") 'detecta una carpeta vacia (con subcarpetas vacias)'
+    Assert ($rutas -notcontains "$sb\vacia\sub") 'solo ofrece la carpeta vacia de mas arriba'
+    Assert ($rutas -notcontains "$sb\conArchivo" -and $rutas -notcontains "$sb\conArchivo\sub") 'no ofrece carpetas con archivos'
+    Assert ($rutas -notcontains "$sb\proyecto\carpetaVaciaXyz") 'no ofrece vacias dentro de un proyecto de software'
+    Assert ($rutas -notcontains "$sb\suelta\data") 'no ofrece vacias con nombre de estructura (data, logs...)'
+    Assert ($rutas -notcontains "$sb\reciente") 'no ofrece una vacia recien creada'
+    Assert ($rutas -notcontains "$sb\conEnlace") 'no ofrece una carpeta que contiene un enlace'
+    Assert ($rutas -contains "$datos\ProgramaViejoXyz") 'detecta datos de un programa que ya no esta'
+    Assert ($rutas -notcontains "$datos\JuegoInstalado") 'no ofrece datos de un programa instalado'
+    Assert ($rutas -notcontains "$datos\EnUsoAbc") 'no ofrece una carpeta con archivos modificados hace poco'
+    Assert ($rutas -notcontains "$datos\Pequena") 'no ofrece sobrantes minimos'
+    Assert (-not ($so | Where-Object { -not $_.Borrable })) 'todo lo ofrecido se puede borrar'
+    $rm = Remove-Elementos @("$sb\vacia") $true
+    Assert ($rm.Borrados -eq 1 -and -not (Test-Path "$sb\vacia")) 'borra una carpeta vacia'
+    Assert (@([OpcDisco]::Vacias()) -notcontains "$sb\vacia") 'actualiza la lista de vacias tras borrar'
+
     $od = Join-Path $base 'OneDrive\carpeta'
     New-Item -ItemType Directory -Force $od | Out-Null
     'x' | Set-Content "$od\a.zip"
