@@ -5,13 +5,17 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 public static class OpcDisco {
     const long Grande = 200L << 20;
     static Dictionary<string,long> carpetas = new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
     static Dictionary<string,long> grandes = new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
     static Dictionary<string,int> cuenta = new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
-    public static volatile int Contados;
+    public static int Contados;
+    // Hilos del recorrido: >1 solo en SSD (en discos mecanicos empeora). Lo fija quien llama.
+    public static int Hilos = 1;
     public static volatile bool Cancelar;
     public static string Raiz = "";
     public static int SinAcceso;
@@ -19,7 +23,7 @@ public static class OpcDisco {
     public static bool Analizar(string raiz) {
         lock (carpetas) { carpetas.Clear(); grandes.Clear(); cuenta.Clear(); }
         Contados = 0; SinAcceso = 0; Cancelar = false; Raiz = "";
-        int n0; Sumar(new DirectoryInfo(raiz), out n0);
+        int n0; Sumar(new DirectoryInfo(raiz), 0, out n0);
         if (Cancelar) return false;
         Raiz = raiz;
         return true;
@@ -33,21 +37,22 @@ public static class OpcDisco {
         return (d.Attributes & FileAttributes.ReparsePoint) == 0 || d.FullName.IndexOf("\\OneDrive", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
-    static long Sumar(DirectoryInfo d, out int archivos) {
+    static long Sumar(DirectoryInfo d, int nivel, out int archivos) {
         archivos = 0;
         if (Cancelar) return 0;
-        long total = 0;
+        long total = 0; int cont = 0;
         FileSystemInfo[] hijos;
-        try { hijos = d.GetFileSystemInfos(); } catch { SinAcceso++; archivos = 1; return 0; }
+        try { hijos = d.GetFileSystemInfos(); } catch { Interlocked.Increment(ref SinAcceso); archivos = 1; return 0; }
+        var subs = new List<DirectoryInfo>();
         foreach (var h in hijos) {
             try {
                 var sub = h as DirectoryInfo;
                 if (sub != null) {
-                    if (Seguir(sub)) { int k; total += Sumar(sub, out k); archivos += k; }
-                    else archivos++;   // un enlace cuenta como contenido: nunca se ofrece como vacia
+                    if (Seguir(sub)) subs.Add(sub);
+                    else cont++;   // un enlace cuenta como contenido: nunca se ofrece como vacia
                 }
                 else {
-                    Contados++; archivos++;
+                    Interlocked.Increment(ref Contados); cont++;
                     if (SoloNube(h.Attributes)) continue;
                     long t = ((FileInfo)h).Length;
                     total += t;
@@ -55,6 +60,18 @@ public static class OpcDisco {
                 }
             } catch { }
         }
+        // Solo los dos primeros niveles se reparten entre hilos; el resto sigue en el hilo que lo recibio.
+        if (Hilos > 1 && nivel < 2 && subs.Count > 1) {
+            long suma = 0; int c2 = 0;
+            Parallel.ForEach(subs, new ParallelOptions { MaxDegreeOfParallelism = Hilos }, s => {
+                int k; long t = Sumar(s, nivel + 1, out k);
+                Interlocked.Add(ref suma, t); Interlocked.Add(ref c2, k);
+            });
+            total += suma; cont += c2;
+        } else {
+            foreach (var s in subs) { int k; total += Sumar(s, nivel + 1, out k); cont += k; }
+        }
+        archivos = cont;
         if (Cancelar) archivos = 1;   // medida a medias: no fiable
         lock (carpetas) { carpetas[d.FullName.TrimEnd('\\')] = total; cuenta[d.FullName.TrimEnd('\\')] = archivos; }
         return total;
@@ -132,7 +149,7 @@ public static class OpcDisco {
         Quitar(ruta, antes);
         if (!Directory.Exists(ruta)) return;
         Cancelar = false;
-        int kk; long ahora = Sumar(new DirectoryInfo(ruta), out kk);
+        int kk; long ahora = Sumar(new DirectoryInfo(ruta), 2, out kk);
         lock (carpetas)
             for (var p = Path.GetDirectoryName(ruta.TrimEnd('\\')); p != null; p = Path.GetDirectoryName(p)) {
                 string k = p.TrimEnd('\\');
@@ -195,8 +212,18 @@ function Initialize-Disco {
     if (-not ('OpcDisco' -as [type])) { Add-Type -TypeDefinition $script:CodigoDisco -Language CSharp }
 }
 
+# Hilos para recorrer una unidad: solo se paraleliza en SSD/NVMe; en cualquier otro caso, uno.
+function Get-HilosDisco([string]$Ruta) {
+    try {
+        $tipo = (Get-Partition -DriveLetter $Ruta.Substring(0, 1) -ErrorAction Stop | Get-Disk | Get-PhysicalDisk -ErrorAction Stop | Select-Object -First 1).MediaType
+        if ("$tipo" -eq 'SSD') { return [math]::Max(1, [math]::Min(8, [Environment]::ProcessorCount)) }
+    } catch { }
+    1
+}
+
 function Invoke-AnalisisDisco([string]$Ruta) {
     Initialize-Disco
+    [OpcDisco]::Hilos = Get-HilosDisco $Ruta
     [OpcDisco]::Analizar($Ruta)
 }
 

@@ -130,6 +130,19 @@ try {
     Assert ((Get-MotivoProteccion "$corto\Algo\x.dll") -ne $null) 'protege Program Files escrito con nombre corto 8.3'
     $ajeno = [pscustomobject]@{ Contenido = "$base\origen\`$Rtrampa.txt"; Ficha = 'x'; Nombre = 'x'; Bytes = 0 }
     Assert (-not (Test-ElementoPapelera $ajeno)) 'la papelera no acepta rutas que solo parecen de papelera'
+    # Recorrido en paralelo: mismo resultado que con un hilo (arbol fijo, sin archivos vivos)
+    $par = Join-Path $base 'paralelo'
+    foreach ($a in 1..4) { foreach ($b in 1..4) { foreach ($c in 1..3) {
+        New-Item -ItemType Directory -Force "$par\a$a\b$b\c$c" | Out-Null
+        if (($a + $b + $c) % 3) { [IO.File]::WriteAllBytes("$par\a$a\b$b\c$c\f.bin", (New-Object byte[] ($a * 1000 + $b * 10 + $c))) }
+    } } }
+    $res = foreach ($h in 1, 4) {
+        [OpcDisco]::Hilos = $h
+        [void][OpcDisco]::Analizar($par)
+        "$([OpcDisco]::Tamano($par))|$([OpcDisco]::Contados)|$(@([OpcDisco]::Vacias()).Count)|$([OpcDisco]::Tamano("$par\a2\b3"))"
+    }
+    [OpcDisco]::Hilos = 1
+    Assert ($res[0] -eq $res[1] -and $res[0] -match '^\d+\|\d+\|[1-9]') "el recorrido en paralelo da lo mismo que con un hilo ($($res[0]))"
     # Regresion (auditoria B-04): solo se borra lo mismo que se mostro y confirmo
     $tc = Join-Path $base 'toctou'; New-Item -ItemType Directory -Force "$tc\carpeta", "$tc\otro" | Out-Null
     'contenido' | Set-Content "$tc\archivo.txt"; 'x' | Set-Content "$tc\carpeta\dentro.txt"; 'y' | Set-Content "$tc\otro\z.txt"
