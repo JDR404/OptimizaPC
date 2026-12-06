@@ -14,6 +14,8 @@
 | 9 | **Un arnés de pruebas puede decir "0 fallos" cuando algo se rompió.** | `Probar.ps1` usaba `try/finally` sin `catch`: una excepción a mitad cortaba el resto y se imprimía "Fallos: 0". Se vio al introducir un error a propósito sin querer. | Añadido `catch` que cuenta la excepción como fallo. Regla: toda prueba de este proyecto debe poder fallar de forma visible. |
 | 10 | **Medir antes de optimizar, y medir bien.** | La función tardaba minutos; no era el recorrido por archivos sino que `Vacias()` devolvía **81 371** candidatas filtradas una a una en PowerShell. Dos mediciones iniciales fueron inútiles por tragarme su propia salida (`[void]`). | Filtro de rutas del sistema en C#; mediciones registradas a archivo con hora. |
 | 11 | **Una lista vacía de PowerShell es `$null` al salir de un `if`.** | `[string[]]$x` con `$x = if (...) { @() }` pasó `null` a C#. | `[string[]]@($x)`. |
+| 12 | **Un puntaje que casi siempre da lo mismo no aporta confianza.** | En el disco real, 46 de 47 sobrantes quedaron "Dudosa" con el mismo puntaje (casi toda la evidencia es la antigüedad). | Se documentó que el puntaje distingue poco; la protección fuerte viene de las reglas negativas (ejecutables, uso reciente, partidas guardadas), no del número. |
+| 13 | **Revisar los datos reales después de implementar, no solo antes.** | La primera versión del puntaje mostraba carpetas de juegos con partidas guardadas. | Factor de partidas guardadas + prueba de regresión. |
 
 ## Prácticas a evitar
 - Borrar a partir de una ruta mostrada sin revalidar ancestros, tipo y existencia.

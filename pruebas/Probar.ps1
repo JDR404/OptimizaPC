@@ -84,6 +84,11 @@ try {
     'x' | Set-Content "$sb\conArchivo\sub\a.txt"
     New-Item -ItemType Junction -Path "$sb\conEnlace" -Target $fuera | Out-Null
     foreach ($n in "$datos\ProgramaViejoXyz\a.bin", "$datos\JuegoInstalado\b.bin") { $f = [IO.File]::Create($n); $f.SetLength(2MB); $f.Close() }
+    New-Item -ItemType Directory -Force "$datos\JuegoConPartidasQwe\Saved\SaveGames" | Out-Null
+    $f = [IO.File]::Create("$datos\JuegoConPartidasQwe\config.bin"); $f.SetLength(2MB); $f.Close()
+    'partida' | Set-Content "$datos\JuegoConPartidasQwe\Saved\SaveGames\slot1.sav"
+    New-Item -ItemType Directory -Force "$datos\ConExeQwe" | Out-Null
+    $f = [IO.File]::Create("$datos\ConExeQwe\programa.exe"); $f.SetLength(2MB); $f.Close()
     'x' | Set-Content "$datos\Pequena\a.txt"
     foreach ($f in Get-ChildItem $datos -Recurse -File) { $f.LastWriteTime = (Get-Date).AddDays(-60) }
     foreach ($d in Get-ChildItem $sb -Recurse -Directory -Force) { if ($d.Name -ne 'reciente') { $d.LastWriteTime = (Get-Date).AddDays(-60) } }
@@ -104,6 +109,10 @@ try {
     Assert ($rutas -notcontains "$sb\reciente") 'no ofrece una vacia recien creada'
     Assert ($rutas -notcontains "$sb\conEnlace") 'no ofrece una carpeta que contiene un enlace'
     Assert ($rutas -contains "$datos\ProgramaViejoXyz") 'detecta datos de un programa que ya no esta'
+    $viejo = $so | Where-Object Ruta -eq "$datos\ProgramaViejoXyz"
+    Assert ($viejo.Consejo -like '*confianza Dudosa (1)*' -and $viejo.Consejo -like '*Evidencia:*sin subcarpetas (+2)*') 'el sobrante muestra su confianza y la evidencia'
+    Assert ($rutas -notcontains "$datos\JuegoConPartidasQwe") 'no ofrece datos de un juego con partidas guardadas'
+    Assert ($rutas -notcontains "$datos\ConExeQwe") 'no ofrece una carpeta con programas .exe (evidencia en contra pesa mas)'
     Assert ($rutas -notcontains "$datos\JuegoInstalado") 'no ofrece datos de un programa instalado'
     Assert ($rutas -notcontains "$datos\EnUsoAbc") 'no ofrece una carpeta con archivos modificados hace poco'
     Assert ($rutas -notcontains "$datos\Pequena") 'no ofrece sobrantes minimos'

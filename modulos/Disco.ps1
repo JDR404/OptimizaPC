@@ -157,6 +157,37 @@ public static class OpcDisco {
             }
     }
 
+    // Resumen de una carpeta para puntuar si es un sobrante: [0]=1 si algun archivo cambio despues de $limite
+    // (o hubo un error: lo seguro es "en uso"), [1]=1 si hay .exe, [2]=archivos (tope 5000), [3]=1 si tiene subcarpetas,
+    // [4]=fecha del archivo mas reciente (ticks UTC). Sale en cuanto detecta uso reciente.
+    public static long[] Perfil(string ruta, DateTime limite) {
+        long reciente = 0, exes = 0, archivos = 0, subdirs = 0, nuevo = 0, guardados = 0;
+        var pila = new Stack<string>(); pila.Push(ruta);
+        while (pila.Count > 0 && reciente == 0) {
+            try {
+                string actual = pila.Pop();
+                foreach (var h in new DirectoryInfo(actual).EnumerateFileSystemInfos()) {
+                    if (h is DirectoryInfo) {
+                        if (actual == ruta) subdirs = 1;
+                        // Partidas guardadas (Unreal usa Saved\SaveGames, muchos juegos "saves"): datos personales.
+                        string dn = h.Name;
+                        if (dn.Equals("SaveGames", StringComparison.OrdinalIgnoreCase) || dn.Equals("Saves", StringComparison.OrdinalIgnoreCase) ||
+                            dn.Equals("Save", StringComparison.OrdinalIgnoreCase) || dn.Equals("SavedGames", StringComparison.OrdinalIgnoreCase) ||
+                            dn.Equals("Saved Games", StringComparison.OrdinalIgnoreCase)) guardados = 1;
+                        if ((h.Attributes & FileAttributes.ReparsePoint) == 0) pila.Push(h.FullName);
+                    } else {
+                        if (archivos < 5000) archivos++;
+                        if (h.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) exes = 1;
+                        if (h.Name.EndsWith(".sav", StringComparison.OrdinalIgnoreCase) || h.Name.EndsWith(".save", StringComparison.OrdinalIgnoreCase)) guardados = 1;
+                        long t = h.LastWriteTimeUtc.Ticks; if (t > nuevo) nuevo = t;
+                        if (h.LastWriteTime > limite) { reciente = 1; break; }
+                    }
+                }
+            } catch { reciente = 1; }
+        }
+        return new long[] { reciente, exes, archivos, subdirs, nuevo, guardados };
+    }
+
     // True si algun archivo de dentro se modifico despues de $limite. Sale en cuanto encuentra uno,
     // no sigue enlaces y ante un error de acceso lo trata como "en uso" (lo seguro).
     public static bool HayRecientes(string ruta, DateTime limite) {
@@ -567,16 +598,33 @@ function Get-Sobrantes {
             foreach ($k in $claves) { if ($k.Contains($n) -or ($k.Length -ge 4 -and $n.Contains($k))) { $coincide = $true; break } }
             if ($coincide) { continue }
             # Una carpeta con algun archivo cambiado hace poco esta en uso, aunque la carpeta en si no cambie.
-            $limite = $ahora.AddDays(-$DiasSobrantes)
-            if ([OpcDisco]::HayRecientes($c.FullName, $limite)) { continue }
+            $p = [OpcDisco]::Perfil($c.FullName, $ahora.AddDays(-$DiasSobrantes))
+            if ($p[0] -eq 1) { continue }
+            # Puntaje explicable. Pesos adaptados de Bulk Crap Uninstaller (Apache-2.0, Klocman/BCUninstaller,
+            # ConfidenceRecords.cs): ejecutables -4, muchos archivos -2, sin subcarpetas +2, directamente dentro de
+            # una carpeta conocida -1. La antiguedad (+1/+2) es propia.
+            $puntos = New-Object System.Collections.Generic.List[string]; $suma = -1
+            $puntos.Add('dentro de AppData (-1)')
+            if ($p[1] -eq 1) { $suma -= 4; $puntos.Add('contiene programas .exe (-4)') }
+            # Propio (no esta en BCU): las partidas guardadas son datos personales, protegidos por defecto.
+            if ($p[5] -eq 1) { $suma -= 5; $puntos.Add('contiene partidas guardadas (-5)') }
+            if ($p[2] -gt 300) { $suma -= 2; $puntos.Add('muchos archivos (-2)') }
+            if ($p[3] -eq 0) { $suma += 2; $puntos.Add('sin subcarpetas (+2)') }
+            $edad = [int]($ahora - [DateTime]::new($p[4], 'Utc')).TotalDays
+            if ($edad -ge 365) { $suma += 2; $puntos.Add("sin cambios hace $edad días (+2)") }
+            elseif ($edad -ge 180) { $suma += 1; $puntos.Add("sin cambios hace $edad días (+1)") }
+            else { $puntos.Add("sin cambios hace $edad días (0)") }
+            $nivel = if ($suma -lt 0) { 'Mala' } elseif ($suma -lt 2) { 'Dudosa' } elseif ($suma -lt 5) { 'Buena' } else { 'Muy buena' }
+            if ($nivel -eq 'Mala') { continue }   # la evidencia en contra pesa mas: no se ofrece
             $e = New-Elemento $c.FullName $bytes $true $c.Name $Programas
             if ($e -and $e.Borrable) {
-                $e.Consejo = "Posible sobrante: ningún programa instalado se llama así. Sin cambios hace $dias días. Si dudas, envíalo a la papelera"
+                $e.Consejo = "Posible sobrante, confianza $nivel ($suma): ningún programa instalado, en ejecución o del menú Inicio se llama así. Evidencia: $($puntos -join '; '). Si dudas, envíalo a la papelera"
+                $e | Add-Member -NotePropertyName Puntaje -NotePropertyValue $suma
                 $sobrantes.Add($e)
             }
         }
     }
-    @(@($sobrantes.ToArray() | Sort-Object Bytes -Descending) + $vacias)
+    @(@($sobrantes.ToArray() | Sort-Object @{ e = 'Puntaje'; Descending = $true }, @{ e = 'Bytes'; Descending = $true }) + $vacias)
 }
 
 # ---------------------------------------------------------------- Borrado
