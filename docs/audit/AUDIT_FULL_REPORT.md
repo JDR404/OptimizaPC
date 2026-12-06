@@ -60,7 +60,7 @@ Leyenda: **C** confirmado con prueba reproducible · **P** potencial · **H** hi
 | ID | Sev. | Tipo | Hallazgo | Propuesta |
 |---|---|---|---|---|
 | B-01b | **P3** | L | Residual de A-08: el `.exe` en sí está donde el usuario lo guardó; quien lo reemplace antes del UAC controla lo que se eleva. Es el modelo normal de cualquier ejecutable (el UAC muestra la ruta y que no está firmado). Solo la firma digital lo resuelve. | Firma digital (Etapa 3). |
-| B-03 | **P2** | C | **No hay cuarentena ni deshacer**: lo borrado "definitivamente" y la limpieza de temporales no se pueden recuperar (la papelera es opcional y falla con archivos muy grandes). | Diseñar cuarentena con manifiesto (ruta, hash, fecha, estado) antes de añadir más borrado automático. |
+| B-03 | **P4** | Decisión | **Sin cuarentena propia — se decidió no implementarla.** El usuario ya elige entre "Enviar a la papelera" (recuperable) y "Eliminar definitivamente" (con confirmación). Una cuarentena duplicaría la papelera y ocuparía el espacio que se quiere liberar. Límites reales y menores: archivos demasiado grandes para la papelera (Windows pregunta antes), unidades extraíbles sin papelera (limitación de Windows) y la limpieza de temporales, que borra archivos regenerables. | Mantener las dos opciones; documentar. |
 | B-06 | **P3** | P | Archivos de OneDrive "solo en la nube" se omiten del tamaño (correcto), pero una carpeta con solo-nube puede aparecer como **vacía**? Se trató como contenido (`archivos++`), así que no se ofrece. Verificar con OneDrive real. | Prueba con archivos placeholder reales (no hay en el entorno actual). |
 | B-07 | **P3** | L | Tamaño mostrado = tamaño lógico, no el ocupado en disco ni el recuperable (hard links, NTFS compression, sparse). | Documentar; medir tamaño en disco con `GetCompressedFileSize` en una fase posterior. |
 | B-09 | **P3** | P | `Uninstall-Programa` ejecuta la cadena registrada por el instalador (comportamiento estándar de Windows). Claves en HKCU son escribibles por el usuario. | Aceptable; documentar. |
@@ -83,7 +83,7 @@ Leyenda: **C** confirmado con prueba reproducible · **P** potencial · **H** hi
 | 5 Residuos de juegos | **Pendiente** (solo existe la detección por bibliotecas conocidas) |
 | 6 Motor de limpieza | **Parcial**: A-01/A-02 corregidos; plan en dos etapas y TOCTOU (B-04) pendientes |
 | 7 Política de protección | **Parcial**: centralizada en `Get-MotivoProteccion`; falta cubrir perfiles de navegador, claves SSH, gestores de contraseñas, VM |
-| 8 Restauración | Hecha en lo que existe; cuarentena propuesta (B-03) |
+| 8 Restauración | Hecha en lo que existe; cuarentena propia descartada (B-03, ver decisión) |
 | 9–10 Seguridad / privacidad | **Parcial**: B-01 es el hallazgo principal; privacidad: la app no envía datos a ningún sitio (no hay código de red; ver `KNOWN_LIMITATIONS.md`) |
 | 11 Rendimiento | **Parcial**: medido un análisis real (ver `TEST_RESULTS.md`); sin benchmarks sintéticos de 1 M de archivos |
 | 12 Compatibilidad | Solo Windows 11 Pro x64 probado de verdad; resto no verificado |
@@ -95,4 +95,4 @@ Leyenda: **C** confirmado con prueba reproducible · **P** potencial · **H** hi
 
 No se calcula una puntuación numérica global: hay un hallazgo **P1 abierto (B-01)** y la auditoría es parcial; asignar un número daría una falsa precisión. Clasificación: **Alpha**. Funciona y las operaciones de borrado tienen protecciones reales y probadas, pero falta cuarentena, el actualizador/firma no existen, B-01 está abierto y solo se probó en un equipo.
 
-**No está preparada para distribución pública** mientras B-01 y B-03 no se resuelvan.
+**Sigue sin estar preparada para distribución pública**: faltan firma digital, licencia, instalador/actualizador, pruebas en otros equipos y CI. No hay hallazgos P0/P1 abiertos.

@@ -6,7 +6,7 @@ Estado: **propuesta**. Nada de esto está implementado salvo lo marcado "hecho" 
 | Elemento | Hallazgo | Decisión |
 |---|---|---|
 | Elevación con scripts en carpeta escribible | B-01 (P1) | **Hecho** (extracción en Archivos de programa, verificado) |
-| Cuarentena con manifiesto y restauración | B-03 (P2) | Implementar próximamente; **antes** de ampliar el borrado automático |
+| Cuarentena con manifiesto y restauración | B-03 | **Descartar** (duplica la papelera y ocupa el espacio a liberar). Se mantiene Papelera / Eliminar definitivamente con confirmación |
 | Identidad del archivo entre lista y borrado | B-04 | **Hecho** (huella). El plan formal en dos etapas sigue pendiente |
 | Windows Update: no borrar si hay actualización en curso | B-02 | **Hecho** (guardia por procesos; falta probarlo con una actualización real) |
 | Protección de otras unidades | B-05 | **Hecho** |

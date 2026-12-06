@@ -11,12 +11,12 @@
 **También corregidos (con pruebas):** identidad del archivo verificada entre la lista y el borrado (B-04), guardia para no limpiar Windows Update durante una actualización (B-02, sin probar con una actualización real), protección de Windows/Program Files en otras unidades (B-05) y aviso de carpetas no leídas (B-08).
 
 **Riesgo abierto principal:**
-1. **B-03 (P2)** — sin cuarentena: lo borrado definitivamente no se recupera. Es la mayor brecha que queda.
+1. Ninguno de gravedad alta o media. Queda **B-03 (decisión)**: no se implementa cuarentena propia; el usuario elige entre papelera (recuperable) y borrado definitivo con confirmación.
 
 **Riesgo de pérdida de información:** bajo en el uso normal (nada viene marcado, todo se confirma, lo protegido no se muestra), pero **no nulo**: el borrado definitivo es irreversible y las "sobrantes" son suposiciones.
 
 **Qué NO se hizo todavía:** auditoría de arquitectura, benchmarks sintéticos (10 k–1 M archivos), compatibilidad en otros equipos/Windows 10, revisión de GitHub/firma/competencia con fuentes oficiales, UX con herramientas de accesibilidad. Ver `AUDIT_FULL_REPORT.md` §3.
 
-**Siguiente paso más importante:** cuarentena con manifiesto y restauración (B-03).
+**Siguiente paso más importante:** probar en otros equipos y Windows 10, y preparar la distribución (licencia, firma digital, CI).
 
 Detalle: `AUDIT_FULL_REPORT.md` · cambios: `CHANGE_LOG_AUDIT.md` · límites: `KNOWN_LIMITATIONS.md` · plan: `ROADMAP.md`.
