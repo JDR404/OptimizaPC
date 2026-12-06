@@ -35,8 +35,8 @@ Prueba aparte con un recorrido mínimo en C# usando `FindFirstFileEx` (la API na
 | Motor de OptimizaPC antes (1 hilo) | 140 s |
 | Motor de OptimizaPC ahora (8 hilos, solo en SSD) | **83 s** |
 
-**Conclusión (medida, una repetición por fila):** el motor en C# ya estaba a ~17 % del recorrido nativo de un hilo; el lenguaje no era el límite. La mejora vino de **recorrer en paralelo** (en `C:\Users\juand`: 87,5 s → 34,4 s; en `C:\dev`: 5,5 s → 0,7 s, con efecto de caché). No se justifica reescribir en Rust. Una mejora mayor requeriría leer la MFT de NTFS (necesita administrador); **no implementado ni medido**.
+**Conclusión (medida, una repetición por fila):** el motor en C# ya estaba a ~17 % del recorrido nativo de un hilo; el lenguaje no era el límite. La mejora vino de **recorrer en paralelo** (en `C:\Users/<usuario>`: 87,5 s → 34,4 s; en `C:\dev`: 5,5 s → 0,7 s, con efecto de caché). No se justifica reescribir en Rust. Una mejora mayor requeriría leer la MFT de NTFS (necesita administrador); **no implementado ni medido**.
 
-Corrección de resultados: con 1 y 8 hilos coinciden archivos, carpetas vacías y archivos grandes. El total de bytes difirió 122 B en `C:\Users\juand`; dos pasadas seguidas con **un solo hilo** también difieren (48 B), así que son archivos vivos modificándose durante el análisis, no un error del paralelismo. Prueba automática nueva con un árbol fijo: mismo resultado con 1 y 4 hilos.
+Corrección de resultados: con 1 y 8 hilos coinciden archivos, carpetas vacías y archivos grandes. El total de bytes difirió 122 B en `C:\Users/<usuario>`; dos pasadas seguidas con **un solo hilo** también difieren (48 B), así que son archivos vivos modificándose durante el análisis, no un error del paralelismo. Prueba automática nueva con un árbol fijo: mismo resultado con 1 y 4 hilos.
 
 Decisión de diseño: hilos = min(8, núcleos) **solo si Windows informa que el disco es SSD**; en cualquier otro caso (HDD, desconocido, extraíble) se usa 1 hilo. **No probado en HDD** (no hay uno disponible): la elección conservadora se basa en la práctica general, no en medición propia.
