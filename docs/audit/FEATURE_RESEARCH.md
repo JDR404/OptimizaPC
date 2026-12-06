@@ -64,7 +64,7 @@ Decisión: si se hace, **replicar la cascada en C#** (no hace falta Rust), sin s
 | Lectura de MFT | Pospuesto |
 | Importar reglas winapp2/BleachBit | Descartado (riesgo > beneficio) |
 | DISM para componentes | Investigar |
-| Manifiestos de Steam | Implementar próximamente |
+| Manifiestos de Steam | **Implementado** (2026-12-05): carpetas de `steamapps\common` que ningún `appmanifest_*.acf` reclama, siempre "Dudosa (0)", nunca marcadas; se omiten si son recientes (30 días), si hay un manifiesto ilegible o si la biblioteca no tiene ninguno. Medido en solo lectura: 41 candidatas en este PC, las revisadas son restos pequeños (2–4 MB) de juegos instalados en otra biblioteca. Otros launchers: pendientes. |
 | Duplicados con cascada | Posponer |
 | Firma con SignPath | Posponer (requiere repo público y licencia) |
 

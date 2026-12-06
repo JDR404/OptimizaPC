@@ -338,6 +338,48 @@ function Get-Bibliotecas {
     $lista | Select-Object -Unique
 }
 
+# Carpetas steamapps de todas las bibliotecas de Steam encontradas (las que existen).
+function Get-SteamApps {
+    $r = New-Object System.Collections.Generic.List[string]
+    foreach ($c in Get-Bibliotecas) {
+        if ($c -match '\\steamapps\\common$') {
+            $s = Split-Path $c -Parent
+            if ([IO.Directory]::Exists($s) -and -not $r.Contains($s)) { $r.Add($s) }
+        }
+    }
+    $r.ToArray()
+}
+
+# Carpetas de steamapps\common que ningun appmanifest_*.acf reclama (juego desinstalado a medias o copiado a mano).
+# La comunidad advierte que una carpeta sin manifiesto puede ser un juego que se quiere re-vincular, asi que
+# solo se ofrece como "Dudosa" y nunca viene marcada. Si la biblioteca no tiene ningun manifiesto legible no se
+# ofrece nada: no se puede distinguir "sin manifiesto" de "no se pudo leer".
+function Get-SteamSinManifiesto([string[]]$SteamApps, [int]$Dias = 30) {
+    $ahora = Get-Date
+    foreach ($s in $SteamApps) {
+        $manif = @(Get-ChildItem -LiteralPath $s -Filter 'appmanifest_*.acf' -File -ErrorAction SilentlyContinue)
+        if ($manif.Count -eq 0) { continue }
+        $usadas = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
+        $ilegible = $false
+        foreach ($m in $manif) {
+            try {
+                $t = [IO.File]::ReadAllText($m.FullName)
+                $x = [regex]::Match($t, '"installdir"\s+"([^"]+)"')
+                if ($x.Success) { [void]$usadas.Add($x.Groups[1].Value.Replace('\\', '\')) } else { $ilegible = $true }
+            } catch { $ilegible = $true }
+        }
+        if ($ilegible) { continue }   # un manifiesto que no se entiende podria reclamar cualquier carpeta
+        $comun = "$s\common"
+        if (-not [IO.Directory]::Exists($comun)) { continue }
+        foreach ($d in Get-ChildItem -LiteralPath $comun -Directory -Force -ErrorAction SilentlyContinue) {
+            if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($usadas.Contains($d.Name)) { continue }
+            if (($ahora - $d.LastWriteTime).TotalDays -lt $Dias) { continue }   # puede estar descargandose
+            $d
+        }
+    }
+}
+
 function Find-Programa([string]$Carpeta, $Programas) {
     $porRuta = @($Programas | Where-Object { $_.Carpeta -and
         ($_.Carpeta -eq $Carpeta -or $_.Carpeta.StartsWith("$Carpeta\", [StringComparison]::OrdinalIgnoreCase)) })
@@ -528,7 +570,7 @@ function Get-Sugerencias {
 # Los sobrantes son una suposicion (ningun programa instalado se llama parecido): por eso van a la papelera.
 function Get-Sobrantes {
     param($Programas = $null, [string[]]$Raices = @("$env:LOCALAPPDATA", "$env:APPDATA", "$env:USERPROFILE\AppData\LocalLow"),
-        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string[]]$ExcluirSistema = $null, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
+        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string[]]$SteamApps = $null, [string[]]$ExcluirSistema = $null, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
     Initialize-Disco
     if ($null -eq $Programas) { $Programas = @(Get-ProgramasClasicos) }
     $limpia = { param($t) ($t -replace '[^\p{L}\p{N}]', '').ToLowerInvariant() }
@@ -622,6 +664,18 @@ function Get-Sobrantes {
                 $e | Add-Member -NotePropertyName Puntaje -NotePropertyValue $suma
                 $sobrantes.Add($e)
             }
+        }
+    }
+    # 3) Juegos de Steam sin manifiesto (siempre "Dudosa": puede ser un juego copiado a mano)
+    if ($null -eq $SteamApps) { $SteamApps = @(Get-SteamApps) }
+    foreach ($d in Get-SteamSinManifiesto $SteamApps $DiasSobrantes) {
+        $bytes = [OpcDisco]::Tamano($d.FullName)
+        if ($bytes -lt 0) { $bytes = 0 }
+        $e = New-Elemento $d.FullName $bytes $true $d.Name $Programas
+        if ($e -and $e.Borrable) {
+            $e.Consejo = 'Posible sobrante, confianza Dudosa (0): carpeta de juego de Steam que ningún manifiesto (appmanifest) reclama. Puede ser un juego desinstalado a medias, o uno copiado a mano que quieras volver a vincular desde Steam. Si dudas, envíalo a la papelera'
+            $e | Add-Member -NotePropertyName Puntaje -NotePropertyValue 0
+            $sobrantes.Add($e)
         }
     }
     @(@($sobrantes.ToArray() | Sort-Object @{ e = 'Puntaje'; Descending = $true }, @{ e = 'Bytes'; Descending = $true }) + $vacias)

@@ -24,4 +24,4 @@ No se tocó el registro de Windows, servicios, Defender, Windows Update ni punto
 | `modulos/Restauracion.ps1` | Espacio reservado (`Get-/Set-EspacioProteccion`), registro propio de puntos | A-04, A-05 |
 | `modulos/Disco.ps1` | `Get-Sobrantes` (carpetas vacías y datos de programas ausentes), `OpcDisco.Vacias`, `HayRecientes` | A-06, A-07 |
 | `OptimizaPC.ps1` | Botón "Carpetas sobrantes", botón "Ampliar espacio reservado" | — |
-| `pruebas/Probar.ps1` | +30 pruebas (enlaces, rutas, papelera, sobrantes, espacio de puntos) | todas |
+| `pruebas/Probar.ps1` | +35 pruebas (incl. Steam) (enlaces, rutas, papelera, sobrantes, espacio de puntos) | todas |

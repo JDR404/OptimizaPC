@@ -121,6 +121,22 @@ try {
     Assert ($rm.Borrados -eq 1 -and -not (Test-Path "$sb\vacia")) 'borra una carpeta vacia'
     Assert (@([OpcDisco]::Vacias()) -notcontains "$sb\vacia") 'actualiza la lista de vacias tras borrar'
 
+    # Steam: carpetas de steamapps\common sin appmanifest (siempre Dudosa, nunca las que tienen manifiesto)
+    $st = Join-Path $base 'steamfalso\steamapps'
+    New-Item -ItemType Directory -Force "$st\common\JuegoConManifiesto", "$st\common\JuegoHuerfano", "$st\common\HuerfanoReciente" | Out-Null
+    foreach ($n in "$st\common\JuegoConManifiesto\a.bin", "$st\common\JuegoHuerfano\b.bin", "$st\common\HuerfanoReciente\c.bin") { $f = [IO.File]::Create($n); $f.SetLength(2MB); $f.Close() }
+    '"AppState"{"installdir" "JuegoConManifiesto"}' | Set-Content "$st\appmanifest_111.acf"
+    foreach ($d in "$st\common\JuegoConManifiesto", "$st\common\JuegoHuerfano") { (Get-Item $d).LastWriteTime = (Get-Date).AddDays(-60) }
+    [void](Invoke-AnalisisDisco (Join-Path $base 'steamfalso'))
+    $sv = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @($st))
+    Assert (@($sv.Ruta) -contains "$st\common\JuegoHuerfano") 'Steam: ofrece la carpeta sin manifiesto'
+    Assert (@($sv.Ruta) -notcontains "$st\common\JuegoConManifiesto") 'Steam: no ofrece un juego con manifiesto'
+    Assert (@($sv.Ruta) -notcontains "$st\common\HuerfanoReciente") 'Steam: no ofrece una carpeta reciente (puede estar descargandose)'
+    Assert (($sv | Where-Object Ruta -eq "$st\common\JuegoHuerfano").Consejo -like '*confianza Dudosa (0)*') 'Steam: siempre Dudosa y explicada'
+    'basura' | Set-Content "$st\appmanifest_222.acf"
+    $sv = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @($st))
+    Assert (@($sv.Ruta) -notcontains "$st\common\JuegoHuerfano") 'Steam: con un manifiesto ilegible no ofrece nada'
+
     # Regresion (auditoria): una carpeta intermedia que es un enlace no debe permitir borrar fuera de ella
     $real = Join-Path $base 'destinoReal'; $zona = Join-Path $base 'zonaEnlace'
     New-Item -ItemType Directory -Force "$real\sub", $zona | Out-Null
