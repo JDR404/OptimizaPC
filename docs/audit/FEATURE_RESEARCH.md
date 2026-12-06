@@ -56,6 +56,18 @@ Decisión: si se hace, **replicar la cascada en C#** (no hace falta Rust), sin s
 
 **Contras para este proyecto ahora:** el repositorio es **privado** y no tiene licencia; la compilación está en un script local y CI no funciona (facturación). Decisión: **posponer** hasta decidir hacerlo público y elegir licencia. Es la mejora de confianza más rentable para terceros, pero depende de decisiones del propietario, no de código.
 
+## 8. Otros lanzadores (investigado 2026-12-05)
+Búsqueda web + inspección de este equipo (solo lectura). Fuentes de terceros; ninguna oficial del fabricante salvo donde se indica.
+| Lanzador | Qué se encontró | Decisión |
+|---|---|---|
+| Riot Games | No hay documentación pública. En este equipo, `ProgramData\Riot Games\Metadata\<producto>\<producto>.product_settings.yaml` contiene `product_install_full_path` (la ruta puede ser más profunda que la carpeta del juego: `VALORANT/live`). | **Implementado** (`Get-RiotSinManifiesto`): una carpeta de `Riot Games` está reclamada si alguna ruta de instalación es ella o está dentro; `Riot Client*` nunca se ofrece. Medido: 0 candidatas en este PC (sin falsos positivos). Formato no oficial: puede cambiar. |
+| EA app | El wiki de GameFinder indica que los datos de instalación están en `ProgramData\EA Desktop` en un archivo **cifrado**. | **Descartado**: descifrar datos de otro programa no es aceptable ni estable. |
+| Battle.net | `ProgramData\Battle.net\Agent\product.db` es un protobuf binario; la comunidad avisa de que se corrompe. Sin esquema oficial. | **Descartado** por ahora (formato binario no documentado). |
+| Ubisoft Connect | Clave `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\<id>` según fuentes de terceros que no coinciden en los nombres de valores. En este PC la clave `7013` existe pero **no devolvió valores legibles**. | **Descartado**: no verificable aquí. |
+| GOG Galaxy | No instalado en este equipo; no se pudo verificar. | Pendiente. |
+
+Fuentes: GameFinder (EA Desktop) https://github.com/erri120/GameFinder/wiki/EA-Desktop · game-scanner (Battle.net) https://docs.rs/crate/game-scanner/1.1.0/source/src/blizzard/db.rs · Riot soporte https://support.riotgames.com/riot/performance/uninstall-and-reinstall-games · Ubisoft (terceros) https://dev.to/sakshatshinde/a-simple-way-to-find-installed-game-s-uplay-ids-with-python-3jf6
+
 ## Resumen de decisiones
 | Tema | Decisión |
 |---|---|
