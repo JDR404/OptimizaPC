@@ -60,6 +60,7 @@ Leyenda: **C** confirmado con prueba reproducible · **P** potencial · **H** hi
 | A-16 | **P3** | M | Faltaba limpieza oficial de componentes de Windows. | Microsoft Learn: `DISM /StartComponentCleanup`. | Botón "Limpiar componentes de Windows (DISM)": confirmación, guarda de actualización en curso, sin `/ResetBase`. No ejecutado aquí (abre consola de administrador): solo se verificó que el código carga. |
 | A-17 | **P3** | C | Restos de Epic Games no se detectaban. | `.item` JSON con `InstallLocation`. | `Get-EpicSinManifiesto`: Dudosa, mismas cautelas que Steam; 3 pruebas; en este PC no hay candidatas. |
 | A-18 | **P3** | C | Datos de juegos instalados por una tienda (sin desinstalador clásico) podían ofrecerse como sobrantes. | Se investigó el caso `Gears5`/`Tiny Tina's`: no estaban instalados (verificado en Steam, Epic, Xbox y paquetes Appx), así que era correcto. | `Get-NombresJuegosInstalados` (Steam name/installdir, Epic DisplayName, `XboxGames`) alimenta la lista de programas conocidos: lo instalado por una tienda ya no se ofrece. 2 pruebas; real: 88 sobrantes (47 + 41 de Steam), 87 Dudosa. |
+| A-19 | **P3** | C | Restos de Riot Games no se detectaban. | Investigación + inspección local (ver FEATURE_RESEARCH §8): EA cifrado, Battle.net binario, Ubisoft no verificable → descartados. | `Get-RiotSinManifiesto` con `product_install_full_path`; 4 pruebas; 0 candidatas en este PC. |
 
 ### Abiertos (no corregidos todavía)
 

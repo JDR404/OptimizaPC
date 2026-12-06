@@ -24,7 +24,7 @@ LICENSE, SECURITY.md, PRIVACY.md, CHANGELOG, SHA-256 de cada release, firma digi
 ## Etapa 4 — Expansión (solo con valor demostrado)
 | Idea | Valor | Riesgo | Decisión |
 |---|---|---|---|
-| Residuos de videojuegos con evidencia (manifiestos de Steam/Epic/Riot, partidas guardadas protegidas) | Muy alto | Medio | Steam y Epic implementados (A-14, A-17); faltan EA, Ubisoft, GOG, Battle.net, Riot |
+| Residuos de videojuegos con evidencia (manifiestos de Steam/Epic/Riot, partidas guardadas protegidas) | Muy alto | Medio | Steam y Epic implementados (A-14, A-17); Riot implementado (A-19); EA, Battle.net y Ubisoft descartados por formato (ver FEATURE_RESEARCH §8); GOG pendiente |
 | Historial y comparación entre análisis | Alto | Bajo | Implementar próximamente |
 | Mapa visual (treemap) | Alto | Bajo | Investigar |
 | Duplicados (tamaño → hash parcial → hash completo, nunca auto-seleccionar) | Alto | Medio | Investigar |

@@ -407,6 +407,35 @@ function Get-EpicSinManifiesto([string[]]$Bibliotecas, [string]$CarpetaManifiest
     }
 }
 
+# Riot Games: cada producto tiene Metadata\<producto>\<producto>.product_settings.yaml con product_install_full_path
+# (verificado en este equipo; no es documentacion oficial). La ruta puede ser mas profunda que la carpeta del juego
+# (p. ej. "Riot Games/VALORANT/live"), asi que una carpeta esta reclamada si alguna ruta de instalacion es ella o esta dentro.
+function Get-RiotSinManifiesto([string[]]$Bibliotecas, [string]$CarpetaMetadata, [int]$Dias = 30) {
+    if (-not [IO.Directory]::Exists($CarpetaMetadata)) { return }
+    $yamls = @(Get-ChildItem -LiteralPath $CarpetaMetadata -Recurse -Filter '*.product_settings.yaml' -File -ErrorAction SilentlyContinue)
+    if ($yamls.Count -eq 0) { return }
+    $rutas = New-Object System.Collections.Generic.List[string]
+    foreach ($y in $yamls) {
+        try {
+            $m = [regex]::Match([IO.File]::ReadAllText($y.FullName), 'product_install_full_path:\s*"([^"]+)"')
+            if (-not $m.Success) { return }   # un producto sin ruta legible podria reclamar cualquier carpeta
+            $rutas.Add($m.Groups[1].Value.Replace('/', '\').TrimEnd('\'))
+        } catch { return }
+    }
+    $ahora = Get-Date
+    foreach ($b in $Bibliotecas) {
+        if (-not [IO.Directory]::Exists($b)) { continue }
+        foreach ($d in Get-ChildItem -LiteralPath $b -Directory -Force -ErrorAction SilentlyContinue) {
+            if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($d.Name -match '^Riot Client') { continue }   # el propio lanzador (y sus copias .old) no es un juego
+            $p = $d.FullName.TrimEnd('\')
+            if (@($rutas | Where-Object { $_ -eq $p -or $_.StartsWith("$p\", [StringComparison]::OrdinalIgnoreCase) -or $p.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+            if (($ahora - $d.LastWriteTime).TotalDays -lt $Dias) { continue }
+            $d
+        }
+    }
+}
+
 # Nombres de juegos que los lanzadores SI tienen instalados (Steam: name/installdir; Epic: DisplayName; Xbox: carpetas).
 # Sirven para no ofrecer como sobrante los datos de un juego que esta instalado por una tienda sin desinstalador clasico.
 function Get-NombresJuegosInstalados([string[]]$SteamApps, [string]$EpicManifiestos, [string[]]$XboxCarpetas) {
@@ -622,7 +651,7 @@ function Get-Sugerencias {
 # Los sobrantes son una suposicion (ningun programa instalado se llama parecido): por eso van a la papelera.
 function Get-Sobrantes {
     param($Programas = $null, [string[]]$Raices = @("$env:LOCALAPPDATA", "$env:APPDATA", "$env:USERPROFILE\AppData\LocalLow"),
-        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string[]]$SteamApps = $null, [string[]]$EpicBibliotecas = $null, [string]$EpicManifiestos = '', [string[]]$ExcluirSistema = $null, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
+        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string[]]$SteamApps = $null, [string[]]$EpicBibliotecas = $null, [string]$EpicManifiestos = '', [string[]]$RiotBibliotecas = $null, [string]$RiotMetadata = '', [string[]]$ExcluirSistema = $null, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
     Initialize-Disco
     if ($null -eq $Programas) { $Programas = @(Get-ProgramasClasicos) }
     $limpia = { param($t) ($t -replace '[^\p{L}\p{N}]', '').ToLowerInvariant() }
@@ -744,6 +773,18 @@ function Get-Sobrantes {
         $e = New-Elemento $d.FullName $bytes $true $d.Name $Programas
         if ($e -and $e.Borrable) {
             $e.Consejo = 'Posible sobrante, confianza Dudosa (0): carpeta de Epic Games que ningún manifiesto del lanzador reclama. Puede ser un juego desinstalado a medias o uno copiado a mano. Si dudas, envíalo a la papelera'
+            $e | Add-Member -NotePropertyName Puntaje -NotePropertyValue 0
+            $sobrantes.Add($e)
+        }
+    }
+    if ($null -eq $RiotBibliotecas) { $RiotBibliotecas = @(Get-Bibliotecas | Where-Object { $_ -match '\\Riot Games$' }) }
+    $riotM = if ($RiotMetadata) { $RiotMetadata } else { "$env:ProgramData\Riot Games\Metadata" }
+    foreach ($d in Get-RiotSinManifiesto $RiotBibliotecas $riotM $DiasSobrantes) {
+        $bytes = [OpcDisco]::Tamano($d.FullName)
+        if ($bytes -lt 0) { $bytes = 0 }
+        $e = New-Elemento $d.FullName $bytes $true $d.Name $Programas
+        if ($e -and $e.Borrable) {
+            $e.Consejo = 'Posible sobrante, confianza Dudosa (0): carpeta de Riot Games que ningún producto registrado del lanzador reclama. Puede ser un juego desinstalado a medias. Si dudas, envíalo a la papelera'
             $e | Add-Member -NotePropertyName Puntaje -NotePropertyValue 0
             $sobrantes.Add($e)
         }

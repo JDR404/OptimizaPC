@@ -144,6 +144,21 @@ try {
     $sv = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @($st))
     Assert (@($sv.Ruta) -notcontains "$st\common\JuegoHuerfano") 'Steam: con un manifiesto ilegible no ofrece nada'
 
+    # Riot: ruta de instalacion mas profunda que la carpeta del juego; el lanzador nunca se ofrece
+    $rt = Join-Path $base 'riotfalso'; $rtl = "$rt\Riot Games"; $rtm = "$rt\Metadata"
+    New-Item -ItemType Directory -Force "$rtl\VALORANT\live", "$rtl\JuegoViejo", "$rtl\Riot Client.old", "$rtl\Reciente", "$rtm\valorant.live" | Out-Null
+    foreach ($n in "$rtl\VALORANT\live\a.bin", "$rtl\JuegoViejo\b.bin", "$rtl\Riot Client.old\c.bin", "$rtl\Reciente\d.bin") { $f = [IO.File]::Create($n); $f.SetLength(2MB); $f.Close() }
+    ('product_install_full_path: "' + ("$rtl\VALORANT\live" -replace '\\', '/') + '"') | Set-Content "$rtm\valorant.live\valorant.live.product_settings.yaml"
+    foreach ($d in "$rtl\VALORANT", "$rtl\JuegoViejo", "$rtl\Riot Client.old") { (Get-Item $d).LastWriteTime = (Get-Date).AddDays(-60) }
+    [void](Invoke-AnalisisDisco $rt)
+    $rv = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @() -EpicBibliotecas @() -RiotBibliotecas @($rtl) -RiotMetadata $rtm)
+    Assert (@($rv.Ruta) -contains "$rtl\JuegoViejo") 'Riot: ofrece la carpeta que ningun producto reclama'
+    Assert (@($rv.Ruta) -notcontains "$rtl\VALORANT") 'Riot: no ofrece un juego cuya ruta de instalacion esta dentro de su carpeta'
+    Assert (@($rv.Ruta) -notcontains "$rtl\Riot Client.old" -and @($rv.Ruta) -notcontains "$rtl\Reciente") 'Riot: no ofrece el lanzador ni lo reciente'
+    'sin ruta' | Set-Content "$rtm\valorant.live\otro.product_settings.yaml"
+    $rv = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @() -EpicBibliotecas @() -RiotBibliotecas @($rtl) -RiotMetadata $rtm)
+    Assert (@($rv.Ruta) -notcontains "$rtl\JuegoViejo") 'Riot: con un producto ilegible no ofrece nada'
+
     # Elevacion desde carpeta: solo si ningun usuario normal puede modificarla
     Assert (-not (Test-CarpetaEscribiblePorUsuarios $env:ProgramFiles)) 'Program Files no es modificable por usuarios normales'
     $ac = Join-Path $base 'acl'; New-Item -ItemType Directory -Force $ac | Out-Null
