@@ -16,6 +16,7 @@
 | 11 | **Una lista vacía de PowerShell es `$null` al salir de un `if`.** | `[string[]]$x` con `$x = if (...) { @() }` pasó `null` a C#. | `[string[]]@($x)`. |
 | 12 | **Un puntaje que casi siempre da lo mismo no aporta confianza.** | En el disco real, 46 de 47 sobrantes quedaron "Dudosa" con el mismo puntaje (casi toda la evidencia es la antigüedad). | Se documentó que el puntaje distingue poco; la protección fuerte viene de las reglas negativas (ejecutables, uso reciente, partidas guardadas), no del número. |
 | 13 | **Revisar los datos reales después de implementar, no solo antes.** | La primera versión del puntaje mostraba carpetas de juegos con partidas guardadas. | Factor de partidas guardadas + prueba de regresión. |
+| 14 | **Antes de llamar "límite" a un resultado, comprobar si era un acierto.** | Se anotó que `Gears5` y `Tiny Tina's` "seguían apareciendo" como defecto; al mirar el disco eran restos reales de juegos no instalados en ninguna tienda. | Se corrigió la documentación y se añadió la detección de juegos de tiendas para el caso contrario (falso positivo real). |
 
 ## Prácticas a evitar
 - Borrar a partir de una ruta mostrada sin revalidar ancestros, tipo y existencia.

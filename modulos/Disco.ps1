@@ -407,6 +407,31 @@ function Get-EpicSinManifiesto([string[]]$Bibliotecas, [string]$CarpetaManifiest
     }
 }
 
+# Nombres de juegos que los lanzadores SI tienen instalados (Steam: name/installdir; Epic: DisplayName; Xbox: carpetas).
+# Sirven para no ofrecer como sobrante los datos de un juego que esta instalado por una tienda sin desinstalador clasico.
+function Get-NombresJuegosInstalados([string[]]$SteamApps, [string]$EpicManifiestos, [string[]]$XboxCarpetas) {
+    foreach ($s in $SteamApps) {
+        foreach ($m in Get-ChildItem -LiteralPath $s -Filter 'appmanifest_*.acf' -File -ErrorAction SilentlyContinue) {
+            try {
+                $t = [IO.File]::ReadAllText($m.FullName)
+                foreach ($c in '"name"\s+"([^"]+)"', '"installdir"\s+"([^"]+)"') { $x = [regex]::Match($t, $c); if ($x.Success) { $x.Groups[1].Value } }
+            } catch { }
+        }
+    }
+    if ($EpicManifiestos -and [IO.Directory]::Exists($EpicManifiestos)) {
+        foreach ($i in Get-ChildItem -LiteralPath $EpicManifiestos -Filter *.item -File -ErrorAction SilentlyContinue) {
+            try {
+                $j = [IO.File]::ReadAllText($i.FullName) | ConvertFrom-Json -ErrorAction Stop
+                if ($j.DisplayName) { [string]$j.DisplayName }
+                if ($j.InstallLocation) { Split-Path ([string]$j.InstallLocation) -Leaf }
+            } catch { }
+        }
+    }
+    foreach ($x in $XboxCarpetas) {
+        if ([IO.Directory]::Exists($x)) { foreach ($d in Get-ChildItem -LiteralPath $x -Directory -ErrorAction SilentlyContinue) { $d.Name } }
+    }
+}
+
 function Find-Programa([string]$Carpeta, $Programas) {
     $porRuta = @($Programas | Where-Object { $_.Carpeta -and
         ($_.Carpeta -eq $Carpeta -or $_.Carpeta.StartsWith("$Carpeta\", [StringComparison]::OrdinalIgnoreCase)) })
@@ -651,6 +676,10 @@ function Get-Sobrantes {
         Get-ChildItem -LiteralPath $m -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { $k = & $limpia $_.BaseName; if ($k.Length -ge 3) { [void]$claves.Add($k) } }
     }
     try { foreach ($a in Get-AppxPackage -ErrorAction Stop) { $k = & $limpia ($a.Name -replace '^.*\.', ''); if ($k.Length -ge 4) { [void]$claves.Add($k) } } } catch { }
+    if ($null -eq $SteamApps) { $SteamApps = @(Get-SteamApps) }
+    $epicM = if ($EpicManifiestos) { $EpicManifiestos } else { "$env:ProgramData\Epic\EpicGamesLauncher\Data\Manifests" }
+    $xbox = @(foreach ($u in [IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady }) { "$($u.Name)XboxGames" })
+    foreach ($n in Get-NombresJuegosInstalados $SteamApps $epicM $xbox) { $k = & $limpia $n; if ($k.Length -ge 3) { [void]$claves.Add($k) } }
     $sistema = '^(Microsoft.*|Packages|Temp.*|Programs|D3DSCache|CrashDumps|ConnectedDevices|PlaceholderTileLogoFolder|VirtualStore|History|Comms|Publishers|Apps|Low|NVIDIA.*|Intel.*|AMD.*|Package Cache|Windows.*|pip|NuGet|nuget|OptimizaPC|Claude.*|Anthropic.*|SquirrelTemp|pnpm|npm|yarn|go-build|pypa|dotslash|BattlEye|EasyAntiCheat.*|ConnectedDevices.*|Downloaded Installations|Discovery|\.dart.*|\.cargo|\.rustup|\.nuget|\.gradle|\.m2|\.docker|node-gyp|electron.*|CrashRpt|CEF|Programs|.*[Cc]ache.*|.*[Tt]emp)$'
     $sobrantes = New-Object System.Collections.Generic.List[object]
     foreach ($raiz in $Raices) {

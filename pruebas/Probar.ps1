@@ -127,7 +127,14 @@ try {
     foreach ($n in "$st\common\JuegoConManifiesto\a.bin", "$st\common\JuegoHuerfano\b.bin", "$st\common\HuerfanoReciente\c.bin") { $f = [IO.File]::Create($n); $f.SetLength(2MB); $f.Close() }
     '"AppState"{"installdir" "JuegoConManifiesto"}' | Set-Content "$st\appmanifest_111.acf"
     foreach ($d in "$st\common\JuegoConManifiesto", "$st\common\JuegoHuerfano") { (Get-Item $d).LastWriteTime = (Get-Date).AddDays(-60) }
+    $dl = Join-Path $base 'steamfalso\Local'
+    New-Item -ItemType Directory -Force "$dl\JuegoConManifiesto", "$dl\JuegoSinTiendaQwe" | Out-Null
+    foreach ($n in "$dl\JuegoConManifiesto\a.bin", "$dl\JuegoSinTiendaQwe\b.bin") { $f = [IO.File]::Create($n); $f.SetLength(2MB); $f.Close(); (Get-Item $n).LastWriteTime = (Get-Date).AddDays(-60) }
+    foreach ($d in "$dl\JuegoConManifiesto", "$dl\JuegoSinTiendaQwe") { (Get-Item $d).LastWriteTime = (Get-Date).AddDays(-60) }
     [void](Invoke-AnalisisDisco (Join-Path $base 'steamfalso'))
+    $sd = @(Get-Sobrantes -Programas $fp -Raices @($dl) -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @($st) -EpicBibliotecas @())
+    Assert (@($sd.Ruta) -notcontains "$dl\JuegoConManifiesto") 'datos de un juego instalado por Steam (sin desinstalador clasico) no se ofrecen'
+    Assert (@($sd.Ruta) -contains "$dl\JuegoSinTiendaQwe") 'datos de un juego que ninguna tienda tiene si se ofrecen'
     $sv = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @($st))
     Assert (@($sv.Ruta) -contains "$st\common\JuegoHuerfano") 'Steam: ofrece la carpeta sin manifiesto'
     Assert (@($sv.Ruta) -notcontains "$st\common\JuegoConManifiesto") 'Steam: no ofrece un juego con manifiesto'
