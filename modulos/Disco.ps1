@@ -380,6 +380,33 @@ function Get-SteamSinManifiesto([string[]]$SteamApps, [int]$Dias = 30) {
     }
 }
 
+# Epic Games: cada juego instalado tiene un .item (JSON) con InstallLocation en la carpeta de manifiestos del lanzador.
+# Mismas cautelas que con Steam: solo Dudosa, nada si no hay manifiestos o alguno no se entiende.
+function Get-EpicSinManifiesto([string[]]$Bibliotecas, [string]$CarpetaManifiestos, [int]$Dias = 30) {
+    if (-not [IO.Directory]::Exists($CarpetaManifiestos)) { return }
+    $items = @(Get-ChildItem -LiteralPath $CarpetaManifiestos -Filter *.item -File -ErrorAction SilentlyContinue)
+    if ($items.Count -eq 0) { return }
+    $usadas = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($i in $items) {
+        try {
+            $j = [IO.File]::ReadAllText($i.FullName) | ConvertFrom-Json -ErrorAction Stop
+            if (-not $j.InstallLocation) { return }
+            [void]$usadas.Add(([string]$j.InstallLocation).TrimEnd('\', '/').Replace('/', '\'))
+        } catch { return }   # un manifiesto ilegible podria reclamar cualquier carpeta
+    }
+    $ahora = Get-Date
+    foreach ($b in $Bibliotecas) {
+        if (-not [IO.Directory]::Exists($b)) { continue }
+        foreach ($d in Get-ChildItem -LiteralPath $b -Directory -Force -ErrorAction SilentlyContinue) {
+            if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($d.Name -match '^(Launcher|DirectXRedist|EpicOnlineServices|\.egstore|Directx)$') { continue }
+            if ($usadas.Contains($d.FullName.TrimEnd('\'))) { continue }
+            if (($ahora - $d.LastWriteTime).TotalDays -lt $Dias) { continue }
+            $d
+        }
+    }
+}
+
 function Find-Programa([string]$Carpeta, $Programas) {
     $porRuta = @($Programas | Where-Object { $_.Carpeta -and
         ($_.Carpeta -eq $Carpeta -or $_.Carpeta.StartsWith("$Carpeta\", [StringComparison]::OrdinalIgnoreCase)) })
@@ -570,7 +597,7 @@ function Get-Sugerencias {
 # Los sobrantes son una suposicion (ningun programa instalado se llama parecido): por eso van a la papelera.
 function Get-Sobrantes {
     param($Programas = $null, [string[]]$Raices = @("$env:LOCALAPPDATA", "$env:APPDATA", "$env:USERPROFILE\AppData\LocalLow"),
-        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string[]]$SteamApps = $null, [string[]]$ExcluirSistema = $null, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
+        [int]$DiasVacias = 2, [int]$DiasSobrantes = 30, [string[]]$SteamApps = $null, [string[]]$EpicBibliotecas = $null, [string]$EpicManifiestos = '', [string[]]$ExcluirSistema = $null, [string]$ExcluirVacias = '\\AppData\\|\\\.git(\\|$)|\\node_modules(\\|$)|\\target(\\|$)|\\build(\\|$)|\\\.[^\\]+(\\|$)|\\__pycache__|\\site-packages|\\msys64(\\|$)|\\flutter(\\|$)|\\\.?pgdata|\\OneDrive|\\steamapps|\\Epic Games')
     Initialize-Disco
     if ($null -eq $Programas) { $Programas = @(Get-ProgramasClasicos) }
     $limpia = { param($t) ($t -replace '[^\p{L}\p{N}]', '').ToLowerInvariant() }
@@ -674,6 +701,20 @@ function Get-Sobrantes {
         $e = New-Elemento $d.FullName $bytes $true $d.Name $Programas
         if ($e -and $e.Borrable) {
             $e.Consejo = 'Posible sobrante, confianza Dudosa (0): carpeta de juego de Steam que ningún manifiesto (appmanifest) reclama. Puede ser un juego desinstalado a medias, o uno copiado a mano que quieras volver a vincular desde Steam. Si dudas, envíalo a la papelera'
+            $e | Add-Member -NotePropertyName Puntaje -NotePropertyValue 0
+            $sobrantes.Add($e)
+        }
+    }
+    if ($null -eq $EpicBibliotecas) {
+        $EpicBibliotecas = @(Get-Bibliotecas | Where-Object { $_ -match '\\Epic Games(\\Games)?$' })
+    }
+    $epicManif = if ($EpicManifiestos) { $EpicManifiestos } else { "$env:ProgramData\Epic\EpicGamesLauncher\Data\Manifests" }
+    foreach ($d in Get-EpicSinManifiesto $EpicBibliotecas $epicManif $DiasSobrantes) {
+        $bytes = [OpcDisco]::Tamano($d.FullName)
+        if ($bytes -lt 0) { $bytes = 0 }
+        $e = New-Elemento $d.FullName $bytes $true $d.Name $Programas
+        if ($e -and $e.Borrable) {
+            $e.Consejo = 'Posible sobrante, confianza Dudosa (0): carpeta de Epic Games que ningún manifiesto del lanzador reclama. Puede ser un juego desinstalado a medias o uno copiado a mano. Si dudas, envíalo a la papelera'
             $e | Add-Member -NotePropertyName Puntaje -NotePropertyValue 0
             $sobrantes.Add($e)
         }

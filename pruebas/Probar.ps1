@@ -137,6 +137,27 @@ try {
     $sv = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @($st))
     Assert (@($sv.Ruta) -notcontains "$st\common\JuegoHuerfano") 'Steam: con un manifiesto ilegible no ofrece nada'
 
+    # Elevacion desde carpeta: solo si ningun usuario normal puede modificarla
+    Assert (-not (Test-CarpetaEscribiblePorUsuarios $env:ProgramFiles)) 'Program Files no es modificable por usuarios normales'
+    $ac = Join-Path $base 'acl'; New-Item -ItemType Directory -Force $ac | Out-Null
+    [void](icacls $ac /grant '*S-1-5-32-545:(OI)(CI)M')
+    Assert (Test-CarpetaEscribiblePorUsuarios $ac) 'detecta una carpeta modificable por el grupo Usuarios'
+    Assert (Test-CarpetaEscribiblePorUsuarios "$base\no_existe_xyz") 'si no puede comprobarse, se trata como no segura'
+
+    # Epic: carpetas de la biblioteca que ningun .item reclama
+    $ep = Join-Path $base 'epicfalso'; $epl = "$ep\Epic Games"; $epm = "$ep\Manifests"
+    New-Item -ItemType Directory -Force "$epl\Reclamado", "$epl\Huerfano", "$epl\Launcher", $epm | Out-Null
+    foreach ($n in "$epl\Reclamado\a.bin", "$epl\Huerfano\b.bin", "$epl\Launcher\c.bin") { $f = [IO.File]::Create($n); $f.SetLength(2MB); $f.Close() }
+    (@{ InstallLocation = "$epl\Reclamado" } | ConvertTo-Json) | Set-Content "$epm\a.item"
+    foreach ($d in "$epl\Reclamado", "$epl\Huerfano", "$epl\Launcher") { (Get-Item $d).LastWriteTime = (Get-Date).AddDays(-60) }
+    [void](Invoke-AnalisisDisco $ep)
+    $ev = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @() -EpicBibliotecas @($epl) -EpicManifiestos $epm)
+    Assert (@($ev.Ruta) -contains "$epl\Huerfano") 'Epic: ofrece la carpeta sin manifiesto'
+    Assert (@($ev.Ruta) -notcontains "$epl\Reclamado" -and @($ev.Ruta) -notcontains "$epl\Launcher") 'Epic: no ofrece juegos con manifiesto ni el lanzador'
+    'no es json' | Set-Content "$epm\b.item"
+    $ev = @(Get-Sobrantes -Programas $fp -Raices @() -ExcluirVacias 'zzz_nada' -ExcluirSistema @() -SteamApps @() -EpicBibliotecas @($epl) -EpicManifiestos $epm)
+    Assert (@($ev.Ruta) -notcontains "$epl\Huerfano") 'Epic: con un manifiesto ilegible no ofrece nada'
+
     # Regresion (auditoria): una carpeta intermedia que es un enlace no debe permitir borrar fuera de ella
     $real = Join-Path $base 'destinoReal'; $zona = Join-Path $base 'zonaEnlace'
     New-Item -ItemType Directory -Force "$real\sub", $zona | Out-Null

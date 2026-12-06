@@ -479,4 +479,20 @@ function Uninstall-Programa($Programa) {
     "$($Programa.Nombre): se abrió su desinstalador."
 }
 
+# Una carpeta que cualquier usuario puede modificar no sirve para ejecutar scripts como administrador:
+# un proceso sin privilegios podria cambiarlos antes de que se eleven. Se mira la lista de permisos (ACL).
+function Test-CarpetaEscribiblePorUsuarios([string]$Carpeta) {
+    $malos = 'S-1-1-0', 'S-1-5-11', 'S-1-5-32-545'   # Todos, Usuarios autenticados, Usuarios
+    $escritura = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+    try {
+        foreach ($regla in (Get-Acl -LiteralPath $Carpeta -ErrorAction Stop).Access) {
+            if ($regla.AccessControlType -ne 'Allow') { continue }
+            if ($regla.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }   # solo afecta a lo de dentro, no a esta carpeta
+            $sid = try { $regla.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { continue }   # identidad que no se resuelve: no es ninguna de las tres
+            if ($malos -contains $sid -and ($regla.FileSystemRights -band $escritura)) { return $true }
+        }
+        return $false
+    } catch { return $true }   # si no se puede comprobar, se trata como no seguro
+}
+
 Export-ModuleMember -Function *

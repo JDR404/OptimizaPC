@@ -288,6 +288,7 @@ Import-Module $modulo -Force -DisableNameChecking
               <Button x:Name="BtnDiscos" Content="Optimizar discos (admin)"/>
               <Button x:Name="BtnSfc" Content="Reparar archivos de Windows (SFC)"/>
               <Button x:Name="BtnDism" Content="Reparar imagen de Windows (DISM)"/>
+              <Button x:Name="BtnComponentes" Content="Limpiar componentes de Windows (DISM)"/>
             </WrapPanel>
           </StackPanel>
           <DataGrid x:Name="GridInicio">
@@ -784,6 +785,11 @@ function Start-Consola([string]$Comando) {
     catch { $ui.TxtEstado.Text = 'Se cancelo el permiso de administrador.' }
 }
 $ui.BtnSfc.Add_Click({ if (Confirm-Accion -Titulo '¿Reparar archivos de Windows?' -Mensaje 'Se abre una consola de administrador con sfc /scannow. Tarda de 10 a 20 minutos.' -Boton 'Reparar') { Start-Consola 'sfc /scannow' } })
+# Metodo oficial de Microsoft (Learn: "Clean Up the WinSxS Folder"). Sin /ResetBase: no impide desinstalar actualizaciones.
+$ui.BtnComponentes.Add_Click({
+    if (Test-ActualizacionEnCurso) { [void][Windows.MessageBox]::Show('Windows está actualizando. Inténtalo cuando termine y reinicies.', 'OptimizaPC'); return }
+    if (Confirm-Accion -Titulo '¿Limpiar componentes de Windows?' -Mensaje 'Se abre una consola de administrador con DISM /StartComponentCleanup (método oficial de Microsoft para reducir WinSxS). Puede tardar y no se puede deshacer, pero no impide desinstalar actualizaciones.' -Boton 'Limpiar') { Start-Consola 'DISM /Online /Cleanup-Image /StartComponentCleanup' }
+})
 $ui.BtnDism.Add_Click({ if (Confirm-Accion -Titulo '¿Reparar la imagen de Windows?' -Mensaje 'Se abre una consola de administrador con DISM /RestoreHealth. Usa internet.' -Boton 'Reparar') { Start-Consola 'DISM /Online /Cleanup-Image /RestoreHealth' } })
 
 # ---- Desinstalar ----------------------------------------------------------
@@ -822,7 +828,13 @@ $ui.BtnAdmin.Add_Click({
             # Versión de un solo archivo: se eleva el .exe, que se extrae en una carpeta que solo un administrador puede modificar.
             Start-Process -FilePath $env:OPC_EXE -Verb RunAs -ErrorAction Stop
         } else {
-            # Versión en carpeta (Iniciar.bat): ejecuta los scripts de esta carpeta, que debe ser de confianza.
+            # Versión en carpeta (Iniciar.bat): ejecuta los scripts de esta carpeta. Solo se eleva si ningún usuario
+            # normal puede modificarlos (si no, un programa sin privilegios podría cambiarlos antes).
+            if ((Test-CarpetaEscribiblePorUsuarios $PSScriptRoot) -or (Test-CarpetaEscribiblePorUsuarios "$PSScriptRoot\modulos")) {
+                [void](Enter-InstanciaUnica)
+                $ui.TxtEstado.Text = 'Esta carpeta puede ser modificada por cualquier usuario: por seguridad no se eleva. Usa OptimizaPC.exe como administrador.'
+                return
+            }
             Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ErrorAction Stop -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$PSCommandPath`""
         }
         $ventana.Close()
