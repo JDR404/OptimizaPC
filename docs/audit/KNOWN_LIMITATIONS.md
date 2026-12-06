@@ -13,7 +13,7 @@
 
 ## Privilegios
 - Para ver todos los puntos de restauración, crearlos o cambiar el espacio reservado hace falta administrador.
-- El `.exe` en modo administrador se extrae en `%ProgramFiles%\OptimizaPC\app` (queda esa carpeta pequeña tras la primera elevación; se puede borrar sin consecuencias). La versión en carpeta (`Iniciar.bat`) ejecuta sus scripts desde donde esté: debe estar en una carpeta de confianza.
+- El `.exe` en modo administrador se extrae en `%ProgramFiles%\OptimizaPC\app` (queda esa carpeta pequeña tras la primera elevación; se puede borrar sin consecuencias). La versión en carpeta (`Iniciar.bat`) solo se eleva si la carpeta no es modificable por usuarios normales (A-15); si no, hay que usar el `.exe`.
 
 ## Compatibilidad (solo lo realmente probado)
 | Entorno | Estado |
